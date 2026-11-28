@@ -118,7 +118,56 @@ export function registerSpheresRoutes(app: FastifyInstance, s: Spheres): void {
     const q = query(req);
     const name = required(text(q.name), 'имя файла');
     if (!req.headers['content-type']?.startsWith('application/octet-stream')) throw new VaultError('Файл передаётся как application/octet-stream', 'invalid');
-    return { items: await s.learning.attachMedia(path(q), name, req.body as import('node:stream').Readable, text(q.title)) };
+    const asChapter = q.as === 'chapter';
+    const items = await s.learning.attachMedia(path(q), name, req.body as import('node:stream').Readable, text(q.title), { asChapter });
+    // Одна аудиокнига файлом m4b/mp3 — сразу пробуем прочитать главы из неё.
+    let chapters = 0;
+    if (!asChapter && /\.(m4b|m4a|mp3)$/i.test(name) && s.life.vault.require(path(q)).type === 'book') {
+      chapters = await s.learning
+        .importChapters(path(q))
+        .then((r) => r.imported)
+        .catch(() => 0);
+    }
+    return { items, chapters };
+  });
+  // Главы книги: список, добавление, отметка «прочитано», заметки, удаление с «Отменить», главы из файла.
+  const chapterRef = (b: Record<string, unknown>) => {
+    const line = Number(b.line);
+    if (!Number.isInteger(line) || typeof b.raw !== 'string') throw new VaultError('Не указана глава', 'invalid');
+    return { line, raw: b.raw };
+  };
+  app.get('/api/learning/chapters', async (req) => s.learning.chapters(path(query(req))));
+  app.post('/api/learning/chapters', async (req) => {
+    const b = body(req);
+    return s.learning.addChapter(path(b), { title: required(text(b.title), 'название главы'), start: b.start, page: b.page });
+  });
+  app.post('/api/learning/chapters/done', async (req) => {
+    const b = body(req);
+    return s.learning.setChapterDone(path(b), { ...chapterRef(b), done: b.done === true });
+  });
+  app.post('/api/learning/chapters/rename', async (req) => {
+    const b = body(req);
+    return s.learning.renameChapter(path(b), { ...chapterRef(b), title: required(text(b.title), 'название главы'), start: b.start, page: b.page });
+  });
+  app.post('/api/learning/chapters/note', async (req) => {
+    const b = body(req);
+    return s.learning.addChapterNote(path(b), { ...chapterRef(b), text: required(text(b.text), 'текст') });
+  });
+  app.post('/api/learning/chapters/delete', async (req) => {
+    const b = body(req);
+    return { deleted: { path: path(b), ...(await s.learning.removeChapter(path(b), chapterRef(b))) } };
+  });
+  app.post('/api/learning/chapters/restore', async (req) => {
+    const b = body(req);
+    const line = Number(b.line);
+    if (!Number.isInteger(line) || !Array.isArray(b.lines)) throw new VaultError('Не указаны строки', 'invalid');
+    const t = b.trashed as { from?: unknown; to?: unknown } | null | undefined;
+    const trashed = t && typeof t.from === 'string' && typeof t.to === 'string' ? { from: t.from, to: t.to } : null;
+    return s.learning.restoreChapter(path(b), { line, lines: b.lines as string[], trashed });
+  });
+  app.post('/api/learning/chapters/import', async (req) => {
+    const b = body(req);
+    return s.learning.importChapters(path(b), text(b.file));
   });
   app.post('/api/learning/media/link', async (req) => {
     const b = body(req);
@@ -140,7 +189,7 @@ export function registerSpheresRoutes(app: FastifyInstance, s: Spheres): void {
   });
   app.post('/api/learning/quote', async (req) => {
     const b = body(req);
-    return { item: await s.learning.addQuote(path(b), { text: required(text(b.text), 'текст'), page: text(b.page) }) };
+    return { item: await s.learning.addQuote(path(b), { text: required(text(b.text), 'текст'), page: text(b.page), chapter: text(b.chapter) }) };
   });
   app.post('/api/learning/action', async (req) => {
     const b = body(req);

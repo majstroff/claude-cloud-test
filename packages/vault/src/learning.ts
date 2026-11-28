@@ -10,13 +10,17 @@
 import { addDays } from './dates.ts';
 import { EntityModule, fmDate, fmEnum, fmNum, fmStr, parseDatedLines, parseNumber, type EntitySpec, type Ref } from './entity-kit.ts';
 import { appendToSection, getSectionText } from './markdown.ts';
+import { splitFrontmatter } from './frontmatter.ts';
 import { VaultError, mediaKind, type Note } from './vault.ts';
 import type { Readable } from 'node:stream';
 import type { Life, TaskDTO } from './life.ts';
+import { readAudioChapters } from './audio-chapters.ts';
 
 export const MATERIAL_TYPES = ['book', 'article', 'video', 'course'] as const;
 export type MaterialType = (typeof MATERIAL_TYPES)[number];
 export const MATERIAL_TYPE_LABEL: Record<MaterialType, string> = { book: 'Книга', article: 'Статья', video: 'Видео', course: 'Курс' };
+export const BOOK_FORMATS = ['paper', 'ebook', 'audio'] as const;
+export type BookFormat = (typeof BOOK_FORMATS)[number];
 export const LEARN_STATUSES = ['want', 'active', 'paused', 'done', 'dropped'] as const;
 export type LearnStatus = (typeof LEARN_STATUSES)[number];
 
@@ -64,10 +68,97 @@ export function videoEmbed(url: string): string | null {
   return null;
 }
 
+export interface ChapterNoteDTO {
+  line: number;
+  raw: string;
+  text: string;
+}
+
+export interface ChapterDTO {
+  index: number;
+  title: string;
+  /** Прочитана или прослушана. */
+  done: boolean;
+  /** Своё аудио главы (путь в хранилище). */
+  file: string | null;
+  /** Начало главы в общем аудиофайле книги, секунды. */
+  start: number | null;
+  page: number | null;
+  line: number;
+  raw: string;
+  missing: boolean;
+  notes: ChapterNoteDTO[];
+}
+
+export interface ChaptersDTO {
+  format: BookFormat | null;
+  chapters: ChapterDTO[];
+  /** Общий аудиофайл книги, к которому относятся главы-отметки времени. */
+  mainFile: string | null;
+  done: number;
+  total: number;
+}
+
+const CHAPTERS_HEADING = 'Главы';
+const TIME_RE = /^(?:(\d{1,3}):)?(\d{1,2}):(\d{2})$/;
+
+/** 75 → «1:15», 3725 → «1:02:05». */
+export function fmtClock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
+export function parseClock(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+  const m = TIME_RE.exec(String(v).trim());
+  if (!m) return null;
+  if (m[1] !== undefined && Number(m[2]) > 59) return null;
+  if (Number(m[3]) > 59) return null;
+  return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+/** Строка главы: «- ✓ 1:02:03 · Название · с. 45 · ![[файл.mp3]]» (все части, кроме названия, необязательны). */
+export function parseChapterLine(raw: string): { done: boolean; title: string; start: number | null; page: number | null; embed: string | null } | null {
+  const m = /^[-*+]\s+(.*)$/.exec(raw);
+  if (!m || /^\[.\]\s/.test(m[1]!)) return null;
+  let rest = m[1]!.trim();
+  const done = /^[✓✔]\s*/.test(rest);
+  rest = rest.replace(/^[✓✔]\s*/, '');
+  let start: number | null = null;
+  let page: number | null = null;
+  let embed: string | null = null;
+  const titleParts: string[] = [];
+  for (const part of rest.split(/\s+·\s+/)) {
+    const p = part.trim();
+    const e = /^!\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]$/.exec(p);
+    if (e && !embed) embed = e[1]!.trim();
+    else if (start === null && !titleParts.length && TIME_RE.test(p)) start = parseClock(p);
+    else if (page === null && /^с\.\s*\d+$/i.test(p)) page = Number(/\d+/.exec(p)![0]);
+    else if (p) titleParts.push(p);
+  }
+  const title = titleParts.join(' · ') || (embed ? embed.split('/').pop()!.replace(/\.[^.]+$/, '') : '');
+  return title || embed ? { done, title, start, page, embed } : null;
+}
+
+export function chapterLine(c: { done?: boolean; title: string; start?: number | null; page?: number | null; embed?: string | null }): string {
+  const parts = [c.start !== null && c.start !== undefined ? fmtClock(c.start) : null, c.title, c.page ? `с. ${c.page}` : null, c.embed ? `![[${c.embed}]]` : null].filter(Boolean);
+  return `- ${c.done ? '✓ ' : ''}${parts.join(' · ')}`;
+}
+
+function cleanTitle(t: string): string {
+  return t.replace(/[\r\n]+/g, ' ').replace(/\s+·\s+/g, ' — ').replace(/!\[\[|\]\]/g, '').replace(/\s+/g, ' ').trim();
+}
+
 export interface LearningItemDTO {
   path: string;
   title: string;
   type: MaterialType;
+  /** Формат книги: бумажная, электронная, аудио (у остальных материалов — null). */
+  format: BookFormat | null;
   status: LearnStatus;
   author: string | null;
   url: string | null;
@@ -111,7 +202,7 @@ export interface QuoteDTO {
 }
 
 const LABELS: Record<string, string> = {
-  status: 'Статус', author: 'Автор', url: 'Ссылка', total: 'Всего (страниц, уроков)', progress: 'Пройдено', started: 'Начато',
+  status: 'Статус', author: 'Автор', url: 'Ссылка', total: 'Всего (страниц, уроков)', progress: 'Пройдено', started: 'Начато', format: 'Формат',
   finished: 'Закончено', rating: 'Оценка', skill: 'Навык', project: 'Проект', goal: 'Цель', kind: 'Вид', level: 'Уровень',
   target_level: 'Целевой уровень', hours: 'Часов практики', weekly_minutes: 'Цель, минут в неделю', unit: 'Единица',
 };
@@ -128,16 +219,18 @@ export class Learning extends EntityModule {
     const material = (type: MaterialType): EntitySpec => ({
       folder: () => `${f()}/${folderName[type]}`,
       fields: {
-        status: { enum: LEARN_STATUSES }, author: 'text', url: 'url', total: 'count', progress: 'count', unit: { enum: ['pages', 'lessons', 'percent', 'minutes'] },
+        status: { enum: LEARN_STATUSES }, author: 'text', url: 'url', total: 'count', progress: 'count', unit: { enum: ['pages', 'lessons', 'percent', 'minutes', 'chapters'] },
+        ...(type === 'book' ? { format: { enum: BOOK_FORMATS } } : {}),
         started: 'date', finished: 'date', rating: 'rating', skill: 'link', project: 'link', goal: 'link',
       },
       labels: LABELS,
       create: ({ fm, text, today }) => {
         fm.status ??= 'want';
-        fm.unit ??= type === 'book' ? 'pages' : type === 'course' ? 'lessons' : 'percent';
+        fm.unit ??= type === 'book' ? (fm.format === 'audio' ? 'chapters' : 'pages') : type === 'course' ? 'lessons' : 'percent';
         if (fm.status === 'active') fm.started ??= today;
         if (fm.status === 'done') fm.finished ??= today;
-        return { body: `${text ? text + '\n\n' : ''}## Конспект\n\n## Цитаты\n\n## Выводы\n\n## Действия\n` };
+        const chapters = type === 'book' ? '## Главы\n\n' : '';
+        return { body: `${text ? text + '\n\n' : ''}${chapters}## Конспект\n\n## Цитаты\n\n## Выводы\n\n## Действия\n` };
       },
       sections: MATERIAL_SECTIONS,
     });
@@ -179,6 +272,7 @@ export class Learning extends EntityModule {
       path: n.path,
       title: n.title,
       type,
+      format: type === 'book' && (BOOK_FORMATS as readonly string[]).includes(String(fm.format)) ? (fm.format as BookFormat) : null,
       status,
       author: fmStr(fm.author),
       url: fmStr(fm.url),
@@ -296,11 +390,12 @@ export class Learning extends EntityModule {
     return this.item(this.vault.require(rel));
   }
 
-  async addQuote(rel: string, input: { text: string; page?: string | null }) {
+  async addQuote(rel: string, input: { text: string; page?: string | null; chapter?: string | null }) {
     this.requireType(rel, [...MATERIAL_TYPES], 'материал для изучения');
     const text = String(input.text ?? '').replace(/\s+/g, ' ').trim();
     if (!text) throw new VaultError('Введите текст цитаты', 'invalid');
-    const page = input.page?.trim() ? ` (с. ${input.page.trim().replace(/\s+/g, ' ')})` : '';
+    const where = [input.chapter?.trim() ? `гл. ${cleanTitle(input.chapter).replace(/[()]/g, '')}` : null, input.page?.trim() ? `с. ${input.page.trim().replace(/\s+/g, ' ')}` : null].filter(Boolean);
+    const page = where.length ? ` (${where.join(', ')})` : '';
     // Пустая строка отделяет цитаты друг от друга: иначе Obsidian склеит их в одну.
     await this.vault.transform(rel, (t) => {
       const existing = getSectionText(t, ['Цитаты', 'Quotes']) ?? '';
@@ -320,6 +415,7 @@ export class Learning extends EntityModule {
     this.requireMediaOwner(rel);
     const out: MediaItemDTO[] = [];
     for (const sec of await this.vault.noteLines(rel)) {
+      if (sec.heading.trim().toLowerCase() === CHAPTERS_HEADING.toLowerCase()) continue; // аудио глав — в карточке «Главы»
       const isMedia = /^(медиа|media|видео и аудио|аудио и видео)$/i.test(sec.heading.trim());
       for (const it of sec.items) {
         for (const m of it.raw.matchAll(/!\[\[([^\]|#]+)(?:\|([^\]]*))?\]\]/g)) {
@@ -344,13 +440,193 @@ export class Learning extends EntityModule {
   }
 
   /** Прикрепляет загруженный файл: сохраняет в папку вложений и пишет ![[файл]] в раздел «Медиа». */
-  async attachMedia(rel: string, name: string, data: Readable, title?: string | null): Promise<MediaItemDTO[]> {
-    this.requireMediaOwner(rel);
+  async attachMedia(rel: string, name: string, data: Readable, title?: string | null, opts: { asChapter?: boolean } = {}): Promise<MediaItemDTO[]> {
+    const n = this.requireMediaOwner(rel);
+    if (opts.asChapter && n.type !== 'book') throw new VaultError('Главы есть только у книг', 'invalid');
     const saved = await this.vault.saveAttachment(name, data, MAX_MEDIA_BYTES);
     const fileName = saved.path.split('/').pop()!;
+    if (opts.asChapter) {
+      const chapterTitle = cleanTitle(title?.trim() || name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ')) || fileName;
+      await this.vault.transform(rel, (t) => appendToSection(t, CHAPTERS_HEADING, chapterLine({ title: chapterTitle, embed: fileName })).text);
+      await this.syncChapterProgress(rel, true);
+      return this.media(rel);
+    }
     const alias = title?.trim() ? `|${title.trim().replace(/[\]|\n]/g, ' ')}` : '';
     await this.vault.transform(rel, (t) => appendToSection(t, 'Медиа', `- ![[${fileName}${alias}]]`).text);
     return this.media(rel);
+  }
+
+  // ---------- Главы книги ----------
+
+  private requireBook(rel: string): Note {
+    return this.requireType(rel, 'book', 'книга');
+  }
+
+  /** Главы из раздела «Главы»: пункты списка; вложенные пункты под главой — заметки к ней. */
+  async chapters(rel: string): Promise<ChaptersDTO> {
+    const n = this.requireBook(rel);
+    const sec = (await this.vault.noteLines(rel)).find((x) => x.heading.trim().toLowerCase() === CHAPTERS_HEADING.toLowerCase());
+    const chapters: ChapterDTO[] = [];
+    for (const it of sec?.items ?? []) {
+      const indented = /^(\s{2,}|\t)/.test(it.raw);
+      if (indented) {
+        const last = chapters[chapters.length - 1];
+        const text = it.raw.replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)?/, '').trim();
+        if (last && text) last.notes.push({ line: it.line, raw: it.raw, text });
+        continue;
+      }
+      const c = parseChapterLine(it.raw);
+      if (!c) continue;
+      let file: string | null = null;
+      let missing = false;
+      if (c.embed && mediaKind(c.embed)) {
+        file = await this.vault.findAsset(c.embed, rel);
+        missing = !file;
+      }
+      chapters.push({ index: chapters.length, title: c.title, done: c.done, file, start: c.start, page: c.page, line: it.line, raw: it.raw, missing, notes: [] });
+    }
+    const audio = (await this.media(rel)).find((m) => m.kind === 'audio' && m.file);
+    const format = this.item(n).format;
+    return { format, chapters, mainFile: audio?.file ?? null, done: chapters.filter((c) => c.done).length, total: chapters.length };
+  }
+
+  /**
+   * Прогресс по главам: если книга считается в главах (или прогресс ещё не начат
+   * и главы только появились), «всего» и «пройдено» = число глав и отмеченных.
+   */
+  private async syncChapterProgress(rel: string, adopt = false): Promise<void> {
+    const n = this.vault.require(rel);
+    const it = this.item(n);
+    if (it.unit !== 'chapters' && !(adopt && !it.progress)) return;
+    const ch = await this.chapters(rel);
+    const set: Record<string, unknown> = { unit: 'chapters', progress: ch.done };
+    const unset: string[] = [];
+    if (ch.total) set.total = ch.total;
+    else unset.push('total');
+    if (ch.total && ch.done >= ch.total) {
+      if (it.status !== 'done') set.status = 'done';
+      set.finished = it.finished ?? this.today;
+      set.started = it.started ?? this.today;
+    } else if (ch.done > 0) {
+      if (it.status !== 'active' && it.status !== 'dropped') set.status = 'active';
+      if (it.status === 'done') unset.push('finished');
+      set.started = it.started ?? this.today;
+    } else if (ch.total && it.status === 'done') {
+      set.status = 'active';
+      unset.push('finished');
+    }
+    await this.vault.updateProperties(rel, set as never, unset);
+  }
+
+  private async findChapter(rel: string, input: { line: number; raw: string }): Promise<ChapterDTO> {
+    const ch = (await this.chapters(rel)).chapters;
+    const c = ch.find((x) => x.line === input.line && x.raw === input.raw) ?? (ch.filter((x) => x.raw === input.raw).length === 1 ? ch.find((x) => x.raw === input.raw) : undefined);
+    if (!c) throw new VaultError('Глава изменилась в Obsidian. Обновите страницу.', 'conflict');
+    return c;
+  }
+
+  async addChapter(rel: string, input: { title: string; start?: unknown; page?: unknown }): Promise<ChaptersDTO> {
+    this.requireBook(rel);
+    const title = cleanTitle(String(input.title ?? ''));
+    if (!title) throw new VaultError('Введите название главы', 'invalid');
+    const start = parseClock(input.start);
+    if (input.start !== undefined && input.start !== null && input.start !== '' && start === null) throw new VaultError('Время главы — в виде 12:30 или 1:02:03', 'invalid');
+    const page = input.page === undefined || input.page === null || input.page === '' ? null : parseNumber(input.page);
+    if (page !== null && (page < 1 || !Number.isInteger(page))) throw new VaultError('Страница — целое число', 'invalid');
+    await this.vault.transform(rel, (t) => appendToSection(t, CHAPTERS_HEADING, chapterLine({ title, start, page })).text);
+    await this.syncChapterProgress(rel, true);
+    return this.chapters(rel);
+  }
+
+  /** Отметка «прочитано/прослушано» у главы. */
+  async setChapterDone(rel: string, input: { line: number; raw: string; done: boolean }): Promise<ChaptersDTO> {
+    this.requireBook(rel);
+    const c = await this.findChapter(rel, input);
+    if (c.done !== input.done) {
+      const p = parseChapterLine(c.raw)!;
+      await this.vault.editLine(rel, c.line, c.raw, chapterLine({ ...p, done: input.done }));
+      await this.syncChapterProgress(rel);
+    }
+    return this.chapters(rel);
+  }
+
+  async renameChapter(rel: string, input: { line: number; raw: string; title: string; start?: unknown; page?: unknown }): Promise<ChaptersDTO> {
+    this.requireBook(rel);
+    const c = await this.findChapter(rel, input);
+    const title = cleanTitle(String(input.title ?? ''));
+    if (!title) throw new VaultError('Введите название главы', 'invalid');
+    const p = parseChapterLine(c.raw)!;
+    const start = input.start === undefined ? p.start : parseClock(input.start);
+    if (input.start !== undefined && input.start !== null && input.start !== '' && start === null) throw new VaultError('Время главы — в виде 12:30 или 1:02:03', 'invalid');
+    const page = input.page === undefined ? p.page : input.page === null || input.page === '' ? null : parseNumber(input.page);
+    await this.vault.editLine(rel, c.line, c.raw, chapterLine({ ...p, title, start, page }));
+    return this.chapters(rel);
+  }
+
+  /** Заметка к главе — вложенный пункт под строкой главы. */
+  async addChapterNote(rel: string, input: { line: number; raw: string; text: string }): Promise<ChaptersDTO> {
+    this.requireBook(rel);
+    const c = await this.findChapter(rel, input);
+    const text = String(input.text ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) throw new VaultError('Введите текст заметки', 'invalid');
+    const after = c.notes.length ? c.notes[c.notes.length - 1]!.line : c.line;
+    await this.vault.insertLine(rel, after + 1, `  - ${text}`);
+    return this.chapters(rel);
+  }
+
+  /** Удаляет главу вместе с заметками к ней; возвращает удалённые строки для «Отменить». */
+  async removeChapter(rel: string, input: { line: number; raw: string }): Promise<{ line: number; lines: string[]; trashed: { from: string; to: string } | null }> {
+    this.requireBook(rel);
+    const c = await this.findChapter(rel, input);
+    const lines = [c.raw, ...c.notes.map((x) => x.raw)];
+    const count = c.notes.length ? c.notes[c.notes.length - 1]!.line - c.line + 1 : 1;
+    let removed: string[] = [];
+    await this.vault.transform(rel, (t) => {
+      const arr = t.split('\n');
+      if ((arr[c.line] ?? '').replace(/\r$/, '') !== c.raw) throw new VaultError('Глава изменилась в Obsidian. Обновите страницу.', 'conflict');
+      removed = arr.splice(c.line, count).map((l) => l.replace(/\r$/, ''));
+      return arr.join('\n');
+    });
+    let trashed: { from: string; to: string } | null = null;
+    if (c.file) {
+      const name = c.file.split('/').pop()!;
+      const usedElsewhere = this.vault.all().some((n) => n.body.includes(`[[${name}`) || n.body.includes(`[[${c.file}`));
+      if (!usedElsewhere) trashed = await this.vault.trashAsset(c.file);
+    }
+    await this.syncChapterProgress(rel);
+    return { line: c.line, lines: removed.length ? removed : lines, trashed };
+  }
+
+  async restoreChapter(rel: string, input: { line: number; lines: string[]; trashed?: { from: string; to: string } | null }): Promise<ChaptersDTO> {
+    this.requireBook(rel);
+    if (!input.lines.length || input.lines.some((l) => typeof l !== 'string' || /[\r\n]/.test(l) || /^#{1,6}\s/.test(l))) throw new VaultError('Некорректные строки', 'invalid');
+    if (input.trashed) await this.vault.restoreAsset(input.trashed);
+    await this.vault.transform(rel, (t) => {
+      const { bodyLine } = splitFrontmatter(t);
+      const arr = t.split('\n');
+      arr.splice(Math.max(bodyLine, Math.min(input.line, arr.length)), 0, ...input.lines);
+      return arr.join('\n');
+    });
+    await this.syncChapterProgress(rel);
+    return this.chapters(rel);
+  }
+
+  /** Главы, записанные внутри аудиофайла (m4b, m4a, mp3), — как отметки времени. */
+  async importChapters(rel: string, file?: string | null): Promise<ChaptersDTO & { imported: number }> {
+    this.requireBook(rel);
+    const current = await this.chapters(rel);
+    if (current.total) throw new VaultError('У книги уже есть главы. Удалите их, чтобы прочитать главы из файла заново.', 'conflict');
+    const target = file ?? current.mainFile;
+    if (!target) throw new VaultError('Сначала прикрепите аудиофайл книги', 'invalid');
+    const list = await readAudioChapters(this.vault.assetPath(target)).catch(() => []);
+    if (!list.length) throw new VaultError('В этом файле нет глав. Добавьте их вручную или загрузите главы отдельными файлами.', 'not_found');
+    await this.vault.transform(rel, (t) => {
+      let out = t;
+      for (const c of list) out = appendToSection(out, CHAPTERS_HEADING, chapterLine({ title: cleanTitle(c.title) || 'Глава', start: c.start })).text;
+      return out;
+    });
+    await this.syncChapterProgress(rel, true);
+    return { ...(await this.chapters(rel)), imported: list.length };
   }
 
   /** Ссылка на видео или аудио в интернете (YouTube, Rutube, Vimeo, подкаст…). */

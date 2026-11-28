@@ -19,3 +19,4 @@ export * from './relationships.ts';
 export * from './spheres.ts';
 export * from './journal.ts';
 export * from './assistant.ts';
+export * from './audio-chapters.ts';
