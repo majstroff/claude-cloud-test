@@ -13,6 +13,8 @@ import {
   setTaskDueLine,
   setTaskPriorityLine,
   setTaskTodoistLine,
+  setTaskTextLine,
+  parseTaskLine,
   type Priority,
 } from './tasks.ts';
 import { Vault, VaultError, summarize, type Note, type NoteSummary, type VaultTask } from './vault.ts';
@@ -29,8 +31,30 @@ export interface TaskDTO extends VaultTask {
   project: { path: string; title: string } | null;
 }
 
+export type CalendarSource = (from: string, to: string) => Array<{ date: string; item: CalendarItem }>;
+
 export class Life {
+  private calendarSources: CalendarSource[] = [];
+
   constructor(readonly vault: Vault) {}
+
+  /** Типы заметок, даты которых показывает в календаре свой модуль (например, ежегодные даты). */
+  private calendarOwnTypes = new Set<string>();
+  /** Задачи-чек-листы (вещи в поездку), которые не нужно показывать в бэклоге. */
+  private backlogExclusions: Array<(t: VaultTask, note: Note) => boolean> = [];
+
+  ownCalendarType(type: string): void {
+    this.calendarOwnTypes.add(type);
+  }
+
+  excludeFromBacklog(fn: (t: VaultTask, note: Note) => boolean): void {
+    this.backlogExclusions.push(fn);
+  }
+
+  /** Модули (работа, контакты, документы…) добавляют свои даты в общий календарь. */
+  addCalendarSource(fn: CalendarSource): void {
+    this.calendarSources.push(fn);
+  }
 
   get today(): string {
     return this.vault.today();
@@ -90,6 +114,12 @@ export class Life {
       case 'backlog':
         // Отправленные в Todoist задачи ведутся там и в бэклоге Obsidian не показываются.
         list = list.filter((t) => isOpen(t) && effectiveDate(t) === null && !t.start && !t.todoistId);
+        if (this.backlogExclusions.length) {
+          list = list.filter((t) => {
+            const n = this.vault.get(t.path);
+            return !n || !this.backlogExclusions.some((fn) => fn(t, n));
+          });
+        }
         break;
       case 'done':
         list = list.filter((t) => t.status === 'done' && t.doneDate === today);
@@ -142,7 +172,8 @@ export class Life {
     path: string;
     line: number;
     raw: string;
-    action: 'complete' | 'reopen' | 'setDue' | 'setPriority' | 'setTodoist';
+    action: 'complete' | 'reopen' | 'setDue' | 'setPriority' | 'setTodoist' | 'rename';
+    text?: string;
     due?: string | null;
     priority?: Priority;
     todoistId?: string | null;
@@ -168,10 +199,37 @@ export class Life {
           return setTaskPriorityLine(raw, input.priority ?? 'none');
         case 'setTodoist':
           return setTaskTodoistLine(raw, input.todoistId ?? null);
+        case 'rename':
+          return setTaskTextLine(raw, input.text ?? '');
       }
     });
     const task = note.tasks.find((t) => t.line === line);
     if (!task) throw new VaultError('Задача не найдена после изменения', 'io');
+    return this.toDTO(task);
+  }
+
+  /** Удаляет строку задачи из заметки. Возвращает, где она была, — для «Отменить». */
+  async deleteTask(input: { path: string; line: number; raw: string }): Promise<{ path: string; line: number; raw: string }> {
+    let at = input.line;
+    await this.vault.editTaskLine(input.path, input.line, input.raw, (raw) => {
+      if (!parseTaskLine(raw)) throw new VaultError('Это не строка задачи', 'invalid');
+      return [];
+    }).then((r) => (at = r.line + 1));
+    return { path: input.path, line: at, raw: input.raw };
+  }
+
+  /** Возвращает удалённую строку задачи на прежнее место. */
+  async restoreTask(input: { path: string; line: number; raw: string }): Promise<TaskDTO> {
+    if (!parseTaskLine(input.raw)) throw new VaultError('Это не строка задачи', 'invalid');
+    let at = 0;
+    const note = await this.vault.transform(input.path, (content) => {
+      const lines = content.split('\n');
+      at = Math.max(0, Math.min(input.line, lines.length));
+      lines.splice(at, 0, input.raw);
+      return lines.join('\n');
+    });
+    const task = note.tasks.find((t) => t.line === at);
+    if (!task) throw new VaultError('Задача не найдена после восстановления', 'io');
     return this.toDTO(task);
   }
 
@@ -313,7 +371,19 @@ export class Life {
         const linkedGoals = goals.filter(
           (g) => g.cycle === c.path || c.links.some((l) => l.key === 'goals' && l.resolved === g.path),
         );
-        const phases = parsePhases(c.frontmatter.phases, start, weeks);
+        const phases = parsePhases(c.frontmatter.phases, start, weeks).map((ph) => {
+          const tasks = c.tasks.filter((t) => t.section !== null && normPhase(t.section) === normPhase(`Фаза: ${ph.name}`));
+          const week = elapsed < 0 ? 0 : Math.floor(elapsed / 7) + 1;
+          return {
+            ...ph,
+            from: addDays(start, (ph.fromWeek - 1) * 7),
+            to: addDays(start, ph.toWeek * 7 - 1),
+            done: tasks.filter((t) => t.status === 'done').length,
+            total: tasks.filter((t) => t.status !== 'cancelled').length,
+            current: week >= ph.fromWeek && week <= ph.toWeek,
+          };
+        });
+        const hyp = getSectionText(c.body, 'Гипотезы') ?? '';
         return [
           {
             path: c.path,
@@ -327,6 +397,8 @@ export class Life {
             goals: linkedGoals.map((g) => ({ path: g.path, title: g.title, progress: g.progress })),
             phases,
             focus: str(c.frontmatter.focus),
+            mainGoal: str(c.frontmatter.main_goal) ?? str(c.frontmatter.focus),
+            hypothesesOpen: hyp.split('\n').filter((l) => /^\s*[-*]\s+⏳/.test(l)).length,
           },
         ];
       })
@@ -421,7 +493,7 @@ export class Life {
       overdue,
       done: doneOnDay,
       dailyTasks: fromDaily.filter((t) => !planned.some((p) => p.id === t.id) && !doneOnDay.some((d) => d.id === t.id)),
-      events: this.calendar(date, date).flatMap((d) => d.items.filter((i) => i.kind !== 'task')),
+      events: this.calendar(date, date).flatMap((d) => d.items.filter((i) => i.kind !== 'task' && !(i.kind === 'event' && i.noteType === 'routine'))),
     };
   }
 
@@ -485,7 +557,9 @@ export class Life {
         if (dl) push(dl, { kind: 'deadline', title: `Срок: ${n.title}`, path: n.path, noteType: n.type });
         continue;
       }
-      if (n.type === 'daily') continue;
+      if (n.type === 'daily' || this.calendarOwnTypes.has(n.type)) continue;
+      // Пропущенные тренировки и отменённые события в календаре не показываем.
+      if (fm.status === 'skipped' || fm.status === 'cancelled') continue;
       if (isIsoDate(fm.date)) {
         push(fm.date, {
           kind: 'event',
@@ -496,6 +570,9 @@ export class Life {
           amount: num(fm.amount),
         });
       }
+    }
+    for (const source of this.calendarSources) {
+      for (const { date, item } of source(from, to)) push(date, item);
     }
     const days: CalendarDay[] = [];
     for (let d = from; d <= to; d = addDays(d, 1)) {
@@ -512,8 +589,10 @@ export class Life {
     const todayTasks = this.tasks('today');
     const overdue = this.tasks('overdue');
     const upcomingDays = this.calendar(addDays(today, 1), addDays(today, 14));
-    const events = upcomingDays.flatMap((d) => d.items.filter((i) => i.kind !== 'task').map((i) => ({ ...i, date: d.date })));
-    const todayEvents = this.calendar(today, today)[0]!.items.filter((i) => i.kind !== 'task');
+    // Регулярные дела показываются отдельной карточкой, в ленте событий они бы заслонили остальное.
+    const isEvent = (i: CalendarItem) => i.kind !== 'task' && !(i.kind === 'event' && i.noteType === 'routine');
+    const events = upcomingDays.flatMap((d) => d.items.filter(isEvent).map((i) => ({ ...i, date: d.date })));
+    const todayEvents = this.calendar(today, today)[0]!.items.filter(isEvent);
     const projects = this.projects().filter((p) => p.status === 'active');
     const cycles = this.cycles();
     const current = cycles.find((c) => c.state === 'current') ?? null;
@@ -615,6 +694,13 @@ export interface CyclePhase {
   name: string;
   fromWeek: number;
   toWeek: number;
+  /** Даты фазы (по неделям цикла). */
+  from?: string;
+  to?: string;
+  /** Задачи фазы — чекбоксы в секции «Фаза: <название>» заметки цикла. */
+  done?: number;
+  total?: number;
+  current?: boolean;
 }
 
 export interface CycleDTO {
@@ -629,6 +715,10 @@ export interface CycleDTO {
   goals: Array<{ path: string; title: string; progress: number }>;
   phases: CyclePhase[];
   focus: string | null;
+  /** Главная цель цикла: свойство main_goal (иначе focus). */
+  mainGoal: string | null;
+  /** Гипотезы в проверке (строки «- ⏳ …» в секции «Гипотезы»). */
+  hypothesesOpen: number;
 }
 
 export interface IdeaDTO {
@@ -692,6 +782,10 @@ function firstLine(text: string): string {
 
 function rest(text: string): string {
   return text.split('\n').slice(1).join('\n').trim();
+}
+
+function normPhase(s: string): string {
+  return s.toLowerCase().replace(/[«»"]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 function parsePhases(v: unknown, _start: string, weeks: number): CyclePhase[] {
