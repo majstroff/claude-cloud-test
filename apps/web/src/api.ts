@@ -1,4 +1,7 @@
 import type {
+  CycleDetail,
+  CyclePhaseDetail,
+  HypothesisStatus,
   CalendarDay,
   CycleDTO,
   GoalDTO,
@@ -17,10 +20,24 @@ import type {
   MaterialDTO,
   HistoryEntry,
   Ref,
+  JournalEntrySummary,
+  PeriodStats,
+  Insight,
+  ReviewDTO,
+  ReviewPeriod,
+  AssistantAction,
+  AssistantEngine,
+  ScoredTask,
+  Advice,
+  StateEntry,
+  PracticeEntry,
 } from '@frame-os/vault';
+
+export type { JournalEntrySummary, PeriodStats, Insight, ReviewDTO, ReviewPeriod, AssistantAction, AssistantEngine, ScoredTask, Advice };
 
 export type { VacancyDTO, ContactDTO, CompanyDTO, DocumentDTO, MaterialDTO, HistoryEntry, Ref };
 
+export type { CycleDetail, CyclePhaseDetail, HypothesisStatus };
 export type { CalendarDay, CalendarItem, CycleDTO, GoalDTO, IdeaDTO, NoteSummary, Priority, ProjectDTO, TaskDTO, FolderConfig };
 
 export class ApiError extends Error {
@@ -41,7 +58,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new ApiError(0, 'Сервер Frame OS недоступен. Проверьте, что он запущен (npm run dev или npm start).');
+    throw new ApiError(0, 'Сервер «Лёгкость ОС» недоступен. Проверьте, что он запущен (npm run dev или npm start).');
   }
   let data: unknown = null;
   try {
@@ -82,6 +99,7 @@ export interface Health {
 }
 
 export interface Dashboard {
+  journal?: { streak: number; writtenToday: boolean };
   today: string;
   todayTasks: TaskDTO[];
   overdue: TaskDTO[];
@@ -102,6 +120,7 @@ export interface Dashboard {
     interviews: VacancyDTO[];
     vacanciesActive: number;
   };
+  spheres: SpheresDashboard;
 }
 
 type Related = Array<NoteSummary & { direction: 'out' | 'in' | 'both' }>;
@@ -200,3 +219,140 @@ export interface SearchResult {
   snippet: string;
   note: NoteSummary;
 }
+
+// ---------- Финансы, здоровье, обучение, практики, дом ----------
+
+import type { Finance, Health as HealthModule, Learning, Practices, Household, Routines, Spheres } from '@frame-os/vault';
+export type {
+  TransactionDTO,
+  ObligationDTO,
+  SubscriptionDTO,
+  PaymentDTO,
+  DebtDTO,
+  SavingsDTO,
+  WorkoutDTO,
+  LearningItemDTO,
+  SkillDTO,
+  RoutineDTO,
+  ApplianceDTO,
+  MoonInfo,
+} from '@frame-os/vault';
+
+export type FinanceData = ReturnType<Finance['overview']>;
+export type FinanceItem = ReturnType<Finance['detail']>;
+export type SportData = ReturnType<HealthModule['overview']>;
+export type WorkoutDetail = ReturnType<HealthModule['workoutDetail']>;
+export type DayHealthData = ReturnType<HealthModule['dayHealth']>;
+export type LearningData = ReturnType<Learning['overview']>;
+export type LearningDetail = ReturnType<Learning['detail']>;
+export type PracticesData = ReturnType<Practices['overview']>;
+export type PracticeDay = ReturnType<Practices['day']>;
+export type HomeData = ReturnType<Household['overview']>;
+export type ApplianceDetail = ReturnType<Household['applianceDetail']>;
+export type RoutineDetail = ReturnType<Routines['detail']>;
+export type SpheresDashboard = ReturnType<Spheres['dashboard']>;
+export type SpheresDay = ReturnType<Spheres['day']>;
+
+// ---------- Знания, путешествия, отношения ----------
+
+import type { Knowledge, Travel, Relationships } from '@frame-os/vault';
+export type { KnowledgeItemDTO, TripDTO, BookingDTO, OccasionDTO, PersonDTO } from '@frame-os/vault';
+
+export type KnowledgeData = ReturnType<Knowledge['overview']>;
+export type KnowledgeDetail = ReturnType<Knowledge['detail']>;
+export type KnowledgeHit = ReturnType<Knowledge['search']>[number];
+export type TravelData = ReturnType<Travel['overview']>;
+export type TripDetail = ReturnType<Travel['tripDetail']>;
+export type BookingDetail = ReturnType<Travel['bookingDetail']>;
+export type RelationsData = ReturnType<Relationships['overview']>;
+export type DateDetail = ReturnType<Relationships['dateDetail']>;
+export type PersonDetail = ReturnType<Relationships['personDetail']>;
+
+// ---------- Дневник, итоги, помощник ----------
+
+export interface JournalData {
+  today: string;
+  from: string;
+  to: string;
+  entries: JournalEntrySummary[];
+  streak: number;
+  reviews: ReviewDTO[];
+}
+
+export interface JournalEntry {
+  date: string;
+  isToday: boolean;
+  notePath: string;
+  exists: boolean;
+  hash: string | null;
+  text: string;
+  review: string;
+  gratitude: string[];
+  mood: number | null;
+  energy: number | null;
+  states: StateEntry[];
+  practices: PracticeEntry[];
+  done: TaskDTO[];
+  prev: string | null;
+  next: string | null;
+  prompts: string[];
+}
+
+export interface AnalyticsData {
+  stats: PeriodStats;
+  prev: PeriodStats;
+  insights: Insight[];
+}
+
+export interface ReviewDraft extends AnalyticsData {
+  existing: ReviewDTO | null;
+  title: string;
+  auto: Record<string, string>;
+  human: Record<string, string>;
+}
+
+export interface AssistantInfo {
+  engine: AssistantEngine;
+  engines: AssistantEngine[];
+  note: string;
+}
+
+export interface DayPlan {
+  date: string;
+  currentPriorities: string;
+  fixed: Array<{ title: string; time: string | null; kind: string; path: string | null }>;
+  focus: ScoredTask[];
+  more: ScoredTask[];
+  overload: ScoredTask[];
+  warnings: string[];
+  prioritiesText: string;
+  actions: AssistantAction[];
+}
+
+export interface OverdueReport {
+  total: number;
+  groups: Array<{ id: string; title: string; hint: string; items: ScoredTask[] }>;
+  hotspots: Array<{ title: string; path: string; count: number }>;
+  summary: string[];
+}
+
+export interface JobReport {
+  funnel: Record<string, number>;
+  summary: string[];
+  advice: Advice[];
+}
+
+export interface NoteTasksReport {
+  path: string;
+  title: string;
+  candidates: Array<{ line: number; source: string; text: string; due: string | null }>;
+  actions: AssistantAction[];
+}
+
+export interface RelatedReport {
+  path: string;
+  title: string;
+  items: Array<{ note: NoteSummary; score: number; reasons: string[] }>;
+}
+
+export type NextStep = Advice & { kind: string };

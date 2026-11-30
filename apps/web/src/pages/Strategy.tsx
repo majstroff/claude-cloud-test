@@ -265,7 +265,7 @@ function CreateGoal({ onClose, cycles }: { onClose: () => void; cycles: Strategy
   );
 }
 
-function CreateCycle({ onClose, today }: { onClose: () => void; today: string }) {
+export function CreateCycle({ onClose, today }: { onClose: () => void; today: string }) {
   // По умолчанию цикл начинается с ближайшего понедельника.
   const dow = (parseIso(today).getDay() + 6) % 7;
   const monday = dow === 0 ? today : addDaysIso(today, 7 - dow);

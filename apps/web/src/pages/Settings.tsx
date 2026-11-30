@@ -20,6 +20,15 @@ const FOLDER_LABELS: Array<[keyof FolderConfig, string]> = [
   ['contacts', 'Контакты'],
   ['companies', 'Компании'],
   ['documents', 'Документы'],
+  ['finance', 'Финансы'],
+  ['health', 'Спорт и здоровье'],
+  ['learning', 'Чтение и обучение'],
+  ['practices', 'Практики'],
+  ['home', 'Дом'],
+  ['knowledge', 'Знания (заметки, инструкции, исследования, ссылки)'],
+  ['travel', 'Путешествия'],
+  ['relationships', 'Отношения (важные даты)'],
+  ['reviews', 'Итоги недели и месяца'],
 ];
 
 export function SettingsPage() {
@@ -183,7 +192,7 @@ export function FavoritesPage() {
     <section className="card">
       {q.data.favorites.length === 0 ? (
         <Empty icon={<Star size={18} />} title="Избранного пока нет">
-          Отметьте звёздочкой проект или заметку, чтобы быстро возвращаться к ним. Избранное хранится в настройках Frame OS, а не в заметках.
+          Отметьте звёздочкой проект или заметку, чтобы быстро возвращаться к ним. Избранное хранится в настройках «Лёгкости», а не в заметках.
         </Empty>
       ) : (
         <ul className="list">

@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BellRing, CalendarClock, CheckCircle2, FolderKanban, Target } from 'lucide-react';
+import { ArrowRight, BellRing, CalendarClock, Dumbbell, FolderKanban, Repeat, Target, Wallet, NotebookPen } from 'lucide-react';
 import { entityHref } from '../entities.ts';
 import { api, type Dashboard, type CycleDTO } from '../api.ts';
-import { AddTaskInline, TaskList } from '../components/TaskList.tsx';
 import { MonthCalendar } from '../components/Calendar.tsx';
 import { TodoistPanel } from '../components/Todoist.tsx';
+import { FocusDeck } from '../components/FocusDeck.tsx';
+import { ObligationList, RoutineList } from '../components/Spheres.tsx';
+import { WorkoutLine } from './Health.tsx';
+import { NextTripCard, OccasionLine, TouchButton, dueLabel } from '../components/Personal.tsx';
 import { Empty, ErrorBox, Loading, Progress, TYPE_LABEL, plural, relDate } from '../components/ui.tsx';
 
 export function HomePage() {
@@ -18,6 +21,7 @@ export function HomePage() {
   const d = q.data;
   return (
     <div className="stack">
+      <FocusDeck d={d} />
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
         <Stat to="/today" value={d.todayTasks.length} label="задач на сегодня" />
         <Stat to="/today" value={d.overdue.length} label="просрочено" tone={d.overdue.length ? 'var(--red)' : undefined} />
@@ -28,35 +32,9 @@ export function HomePage() {
 
       <div className="grid cols-3">
         <div className="stack">
-          <section className="card">
-            <div className="card-head">
-              <h2 className="card-title">
-                <CheckCircle2 size={16} /> Сегодня
-              </h2>
-              <Link to="/today" className="btn small ghost">
-                План дня <ArrowRight size={14} />
-              </Link>
-            </div>
-            {d.overdue.length > 0 && (
-              <>
-                <div className="small" style={{ color: 'var(--red)', fontWeight: 600, margin: '4px 8px' }}>
-                  Просрочено · {d.overdue.length}
-                </div>
-                <TaskList tasks={d.overdue} today={d.today} />
-                <div style={{ height: 10 }} />
-              </>
-            )}
-            {d.todayTasks.length === 0 && d.overdue.length === 0 ? (
-              <Empty title="На сегодня задач нет">
-                Добавьте задачу ниже или возьмите что-то из <Link to="/backlog">бэклога</Link>.
-              </Empty>
-            ) : (
-              <TaskList tasks={d.todayTasks} today={d.today} />
-            )}
-            <AddTaskInline due={d.today} placeholder="Задача на сегодня…" />
-          </section>
-
           <TodoistPanel today={d.today} />
+
+          <LifeCard d={d} />
 
           <section className="card">
             <div className="card-head">
@@ -124,23 +102,47 @@ export function HomePage() {
         </div>
 
         <div className="stack">
-          <CycleHero cycle={d.cycle} />
+          {!d.cycle && <CycleHero cycle={d.cycle} />}
           <RemindersCard d={d} />
+          <NextTripCard t={d.spheres.nextTrip} today={d.today} />
           <section className="card">
             <div className="card-head">
               <h2 className="card-title">
                 <Target size={16} /> Приоритеты дня
               </h2>
-              <Link to="/today" className="btn small ghost">
-                Изменить
-              </Link>
+              <div className="row" style={{ gap: 4 }}>
+                <Link to="/assistant" className="btn small ghost">
+                  Предложить
+                </Link>
+                <Link to="/today" className="btn small ghost">
+                  Изменить
+                </Link>
+              </div>
             </div>
             {d.priorities.trim() ? (
               <div style={{ whiteSpace: 'pre-wrap' }}>{d.priorities}</div>
             ) : (
-              <Empty title="Приоритеты не заданы">Выберите 1–3 главных дела в разделе «Сегодня».</Empty>
+              <Empty title="Приоритеты не заданы" action={<Link className="btn small" to="/assistant">Составить план дня</Link>}>
+                Выберите 1–3 главных дела в разделе «Сегодня» или попросите помощника.
+              </Empty>
             )}
           </section>
+          {d.journal && (
+            <section className="card">
+              <div className="card-head">
+                <h2 className="card-title">
+                  <NotebookPen size={16} /> Дневник
+                </h2>
+                <Link to="/journal" className="btn small ghost">
+                  {d.journal.writtenToday ? 'Открыть' : 'Написать'}
+                </Link>
+              </div>
+              <div className="small muted">
+                {d.journal.writtenToday ? 'Запись за сегодня есть.' : 'Сегодня записи ещё нет.'}
+                {d.journal.streak > 0 && ` Серия: ${d.journal.streak} ${plural(d.journal.streak, 'день', 'дня', 'дней')}.`}
+              </div>
+            </section>
+          )}
           <section className="card">
             <MonthCalendar anchor={anchor ?? d.today} today={d.today} onAnchor={setAnchor} onSelect={(date) => nav(`/today?date=${date}`)} />
           </section>
@@ -150,10 +152,56 @@ export function HomePage() {
   );
 }
 
+/** Платежи на неделю, тренировки и регулярные дела на сегодня. */
+function LifeCard({ d }: { d: Dashboard }) {
+  const s = d.spheres;
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2 className="card-title">
+          <Wallet size={16} /> Платежи на 7 дней
+        </h2>
+        <Link to="/finance" className="btn small ghost">
+          {s.obligations.length ? `${s.obligationsTotal.toLocaleString('ru-RU')} ₽` : 'Финансы'} <ArrowRight size={14} />
+        </Link>
+      </div>
+      <ObligationList items={s.obligations} today={d.today} empty="На неделю платежей нет" />
+      <div className="card-head" style={{ marginTop: 16 }}>
+        <h2 className="card-title">
+          <Dumbbell size={16} /> Тренировки сегодня
+        </h2>
+        <Link to="/health" className="btn small ghost">
+          Здоровье <ArrowRight size={14} />
+        </Link>
+      </div>
+      {s.workoutsToday.length === 0 ? (
+        <Empty title="Сегодня тренировок нет" />
+      ) : (
+        <ul className="list">
+          {s.workoutsToday.map((w) => (
+            <li key={w.path}>
+              <WorkoutLine w={w} today={d.today} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="card-head" style={{ marginTop: 16 }}>
+        <h2 className="card-title">
+          <Repeat size={16} /> Регулярное на сегодня
+        </h2>
+      </div>
+      {s.routinesDue.length === 0 ? <Empty title="Всё регулярное сделано" /> : <RoutineList routines={s.routinesDue} today={d.today} showSphere />}
+    </section>
+  );
+}
+
 /** Кому пора написать, какие документы продлить, ближайшие собеседования. */
 function RemindersCard({ d }: { d: Dashboard }) {
   const r = d.reminders;
-  const total = r.followUps.length + r.documents.length + r.interviews.length;
+  const warranties = d.spheres.warranties;
+  const occasions = d.spheres.occasions;
+  const due = d.spheres.contactsDue;
+  const total = r.followUps.length + r.documents.length + r.interviews.length + warranties.length + occasions.length + due.length;
   return (
     <section className="card">
       <div className="card-head">
@@ -165,9 +213,26 @@ function RemindersCard({ d }: { d: Dashboard }) {
         </Link>
       </div>
       {total === 0 ? (
-        <Empty title="Ничего не горит">Здесь появятся контакты, с которыми пора связаться, документы на продление и собеседования.</Empty>
+        <Empty title="Ничего не горит">Здесь появятся дни рождения, контакты, с которыми пора связаться, документы на продление и собеседования.</Empty>
       ) : (
         <ul className="list">
+          {occasions.map((o) => (
+            <li key={o.key}>
+              <OccasionLine o={o} today={d.today} />
+            </li>
+          ))}
+          {due.map((p) => (
+            <li key={p.path}>
+              <div className="li">
+                <span className="type-dot contact" />
+                <Link to={entityHref('contact', p.path)} className="li-main">
+                  <div className="li-title">Написать: {p.title}</div>
+                  <div className="li-sub" style={{ color: p.dueState === 'overdue' ? 'var(--red)' : undefined }}>{dueLabel(p, d.today)}</div>
+                </Link>
+                <TouchButton path={p.path} title={p.title} />
+              </div>
+            </li>
+          ))}
           {r.interviews.map((v) => (
             <li key={v.path}>
               <Link to={entityHref('vacancy', v.path)}>
@@ -203,6 +268,17 @@ function RemindersCard({ d }: { d: Dashboard }) {
               </Link>
             </li>
           ))}
+          {warranties.map((a) => (
+            <li key={a.path}>
+              <Link to={entityHref('appliance', a.path)}>
+                <span className="type-dot appliance" />
+                <span className="li-main">
+                  <div className="li-title">Гарантия заканчивается: {a.title}</div>
+                  <div className="li-sub">{relDate(a.warrantyUntil!, d.today)}</div>
+                </span>
+              </Link>
+            </li>
+          ))}
         </ul>
       )}
     </section>
@@ -213,7 +289,7 @@ function Stat({ value, label, to, tone }: { value: number; label: string; to: st
   return (
     <Link to={to} className="card" style={{ padding: 16 }}>
       <div style={{ fontSize: 28, fontWeight: 500, letterSpacing: '-0.02em', color: tone }}>{value}</div>
-      <div className="small muted">{label}</div>
+      <div style={{ fontSize: 14, color: 'var(--text-2)', marginTop: 2 }}>{label}</div>
     </Link>
   );
 }
@@ -229,7 +305,7 @@ export function CycleHero({ cycle }: { cycle: CycleDTO | null }) {
     );
   }
   return (
-    <Link to="/strategy" className="hero-cycle" style={{ display: 'block' }}>
+    <Link to={`/cycle?path=${encodeURIComponent(cycle.path)}`} className="hero-cycle" style={{ display: 'block' }} title="Открыть цикл: фазы, задачи, гипотезы, отчёт">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="small" style={{ opacity: 0.7 }}>{cycle.title}</span>
         <span className="chip dark" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}>

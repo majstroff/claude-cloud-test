@@ -42,7 +42,7 @@ export function Loading({ rows = 3 }: { rows?: number }) {
   );
 }
 
-export function Progress({ value, tone }: { value: number; tone?: 'blue' | 'green' }) {
+export function Progress({ value, tone }: { value: number; tone?: 'blue' | 'green' | 'red' }) {
   const v = Math.max(0, Math.min(100, value));
   return (
     <div className={`progress ${tone ?? ''}`} role="progressbar" aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}>
@@ -58,14 +58,14 @@ interface Toast {
   text: ReactNode;
   kind: 'info' | 'error';
 }
-const ToastCtx = createContext<(text: ReactNode, kind?: 'info' | 'error') => void>(() => {});
+const ToastCtx = createContext<(text: ReactNode, kind?: 'info' | 'error', ms?: number) => void>(() => {});
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((text: ReactNode, kind: 'info' | 'error' = 'info') => {
+  const push = useCallback((text: ReactNode, kind: 'info' | 'error' = 'info', ms?: number) => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 7000 : 3500);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ms ?? (kind === 'error' ? 7000 : 3500));
   }, []);
   return (
     <ToastCtx.Provider value={push}>
@@ -143,6 +143,13 @@ export function relDate(iso: string, today: string): string {
   if (diff < 7) return `${WEEKDAYS[parseIso(iso).getDay()]}, ${fmtDate(iso)}`;
   return fmtDate(iso);
 }
+/** Прошедшая дата без слова «просрочено»: «сегодня», «вчера», «20 ноября». */
+export function pastDate(iso: string, today: string): string {
+  const diff = Math.round((parseIso(today).getTime() - parseIso(iso).getTime()) / 86_400_000);
+  if (diff <= 0) return relDate(iso, today);
+  if (diff === 1) return 'вчера';
+  return fmtDate(iso);
+}
 export function plural(n: number, one: string, few: string, many: string): string {
   const m10 = n % 10;
   const m100 = n % 100;
@@ -169,6 +176,26 @@ export const TYPE_LABEL: Record<string, string> = {
   company: 'Компания',
   resume: 'Резюме',
   portfolio: 'Портфолио',
+  subscription: 'Подписка',
+  debt: 'Долг',
+  savings: 'Накопления',
+  budget: 'Бюджет',
+  ledger: 'Операции',
+  book: 'Книга',
+  article: 'Статья',
+  video: 'Видео',
+  course: 'Курс',
+  skill: 'Навык',
+  appliance: 'Техника',
+  routine: 'Регулярное',
+  shopping: 'Покупки',
+  chores: 'Бытовые дела',
+  instruction: 'Инструкция',
+  research: 'Исследование',
+  bookmark: 'Ссылка',
+  trip: 'Поездка',
+  booking: 'Бронь',
+  important_date: 'Важная дата',
 };
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -201,3 +228,6 @@ export function StatusChip({ status }: { status: string }) {
 export function noteHref(path: string): string {
   return `/note?path=${encodeURIComponent(path)}`;
 }
+
+/** Цвета фаз 12-недельного цикла: планирование, действие, развитие, оптимизация. */
+export const PHASE_COLORS = ['var(--blue)', 'var(--green)', 'var(--amber)', 'var(--violet)'];
