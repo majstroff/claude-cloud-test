@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BellRing, CalendarClock, CheckCircle2, Dumbbell, FolderKanban, Repeat, Target, Wallet } from 'lucide-react';
+import { ArrowRight, BellRing, CalendarClock, Dumbbell, FolderKanban, Repeat, Target, Wallet, NotebookPen } from 'lucide-react';
 import { entityHref } from '../entities.ts';
 import { api, type Dashboard, type CycleDTO } from '../api.ts';
-import { AddTaskInline, TaskList } from '../components/TaskList.tsx';
 import { MonthCalendar } from '../components/Calendar.tsx';
 import { TodoistPanel } from '../components/Todoist.tsx';
+import { FocusDeck } from '../components/FocusDeck.tsx';
 import { ObligationList, RoutineList } from '../components/Spheres.tsx';
 import { WorkoutLine } from './Health.tsx';
 import { NextTripCard, OccasionLine, TouchButton, dueLabel } from '../components/Personal.tsx';
@@ -21,6 +21,7 @@ export function HomePage() {
   const d = q.data;
   return (
     <div className="stack">
+      <FocusDeck d={d} />
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
         <Stat to="/today" value={d.todayTasks.length} label="задач на сегодня" />
         <Stat to="/today" value={d.overdue.length} label="просрочено" tone={d.overdue.length ? 'var(--red)' : undefined} />
@@ -31,34 +32,6 @@ export function HomePage() {
 
       <div className="grid cols-3">
         <div className="stack">
-          <section className="card">
-            <div className="card-head">
-              <h2 className="card-title">
-                <CheckCircle2 size={16} /> Сегодня
-              </h2>
-              <Link to="/today" className="btn small ghost">
-                План дня <ArrowRight size={14} />
-              </Link>
-            </div>
-            {d.overdue.length > 0 && (
-              <>
-                <div className="small" style={{ color: 'var(--red)', fontWeight: 600, margin: '4px 8px' }}>
-                  Просрочено · {d.overdue.length}
-                </div>
-                <TaskList tasks={d.overdue} today={d.today} />
-                <div style={{ height: 10 }} />
-              </>
-            )}
-            {d.todayTasks.length === 0 && d.overdue.length === 0 ? (
-              <Empty title="На сегодня задач нет">
-                Добавьте задачу ниже или возьмите что-то из <Link to="/backlog">бэклога</Link>.
-              </Empty>
-            ) : (
-              <TaskList tasks={d.todayTasks} today={d.today} />
-            )}
-            <AddTaskInline due={d.today} placeholder="Задача на сегодня…" />
-          </section>
-
           <TodoistPanel today={d.today} />
 
           <LifeCard d={d} />
@@ -129,7 +102,7 @@ export function HomePage() {
         </div>
 
         <div className="stack">
-          <CycleHero cycle={d.cycle} />
+          {!d.cycle && <CycleHero cycle={d.cycle} />}
           <RemindersCard d={d} />
           <NextTripCard t={d.spheres.nextTrip} today={d.today} />
           <section className="card">
@@ -137,16 +110,39 @@ export function HomePage() {
               <h2 className="card-title">
                 <Target size={16} /> Приоритеты дня
               </h2>
-              <Link to="/today" className="btn small ghost">
-                Изменить
-              </Link>
+              <div className="row" style={{ gap: 4 }}>
+                <Link to="/assistant" className="btn small ghost">
+                  Предложить
+                </Link>
+                <Link to="/today" className="btn small ghost">
+                  Изменить
+                </Link>
+              </div>
             </div>
             {d.priorities.trim() ? (
               <div style={{ whiteSpace: 'pre-wrap' }}>{d.priorities}</div>
             ) : (
-              <Empty title="Приоритеты не заданы">Выберите 1–3 главных дела в разделе «Сегодня».</Empty>
+              <Empty title="Приоритеты не заданы" action={<Link className="btn small" to="/assistant">Составить план дня</Link>}>
+                Выберите 1–3 главных дела в разделе «Сегодня» или попросите помощника.
+              </Empty>
             )}
           </section>
+          {d.journal && (
+            <section className="card">
+              <div className="card-head">
+                <h2 className="card-title">
+                  <NotebookPen size={16} /> Дневник
+                </h2>
+                <Link to="/journal" className="btn small ghost">
+                  {d.journal.writtenToday ? 'Открыть' : 'Написать'}
+                </Link>
+              </div>
+              <div className="small muted">
+                {d.journal.writtenToday ? 'Запись за сегодня есть.' : 'Сегодня записи ещё нет.'}
+                {d.journal.streak > 0 && ` Серия: ${d.journal.streak} ${plural(d.journal.streak, 'день', 'дня', 'дней')}.`}
+              </div>
+            </section>
+          )}
           <section className="card">
             <MonthCalendar anchor={anchor ?? d.today} today={d.today} onAnchor={setAnchor} onSelect={(date) => nav(`/today?date=${date}`)} />
           </section>
@@ -293,7 +289,7 @@ function Stat({ value, label, to, tone }: { value: number; label: string; to: st
   return (
     <Link to={to} className="card" style={{ padding: 16 }}>
       <div style={{ fontSize: 28, fontWeight: 500, letterSpacing: '-0.02em', color: tone }}>{value}</div>
-      <div className="small muted">{label}</div>
+      <div style={{ fontSize: 14, color: 'var(--text-2)', marginTop: 2 }}>{label}</div>
     </Link>
   );
 }
@@ -309,7 +305,7 @@ export function CycleHero({ cycle }: { cycle: CycleDTO | null }) {
     );
   }
   return (
-    <Link to="/strategy" className="hero-cycle" style={{ display: 'block' }}>
+    <Link to={`/cycle?path=${encodeURIComponent(cycle.path)}`} className="hero-cycle" style={{ display: 'block' }} title="Открыть цикл: фазы, задачи, гипотезы, отчёт">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="small" style={{ opacity: 0.7 }}>{cycle.title}</span>
         <span className="chip dark" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}>

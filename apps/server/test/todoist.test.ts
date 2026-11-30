@@ -109,6 +109,23 @@ describe('Todoist в сервере', () => {
     expect(api.tasks.size).toBe(1);
   });
 
+  it('отправляет задачу из бэклога сразу со сроком: дата или дата со временем', async () => {
+    await start(makeService());
+    const bad = await send('POST', '/api/todoist/backlog/send-vault-task', { ...LINE, due_date: '30.11.2026' });
+    expect(bad.status).toBe(400);
+    expect(api.tasks.size).toBe(0);
+    const r = await send('POST', '/api/todoist/backlog/send-vault-task', { ...LINE, due_date: '2026-11-30' });
+    expect(r.status).toBe(201);
+    expect(api.tasks.get(r.body.todoist.todoistId)!.due).toMatchObject({ date: '2026-11-30' });
+  });
+
+  it('передаёт время в Todoist как due_datetime в UTC', async () => {
+    await start(makeService());
+    const r = await send('POST', '/api/todoist/backlog/send-vault-task', { ...LINE, due_datetime: '2026-11-30T14:30:00+03:00' });
+    expect(r.status).toBe(201);
+    expect(api.tasks.get(r.body.todoist.todoistId)!.due!.date).toBe('2026-11-30T11:30:00Z');
+  });
+
   it('не создаёт задачу, если строка в заметке изменилась', async () => {
     await start(makeService());
     const r = await send('POST', '/api/todoist/backlog/send-vault-task', { ...LINE, raw: '- [ ] Другая задача' });
