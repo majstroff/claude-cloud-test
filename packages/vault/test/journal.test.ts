@@ -64,7 +64,7 @@ describe('Аналитика и итоги', () => {
     const d = j.draft('month', '2026-11-24');
     expect(d.title).toBe('Итоги месяца 2026-11');
     expect(d.existing).toBeNull();
-    expect(d.auto['Цифры']).toMatch(/Выполнено задач: 7/);
+    expect(d.auto['Цифры']).toMatch(/Выполнено задач: 9/);
     expect(d.auto['Цифры']).toMatch(/расходы: 93 950 ₽/);
     expect(d.auto['Не сделано в срок']).toMatch(/Ответить рекрутеру Анне \(срок 2026-11-22\) — \[\[Поиск работы\]\]/);
     expect(d.auto['Наблюдения']).toMatch(/«Личный сайт-портфолио»: 3 задачи/);

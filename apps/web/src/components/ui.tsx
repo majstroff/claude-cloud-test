@@ -228,3 +228,6 @@ export function StatusChip({ status }: { status: string }) {
 export function noteHref(path: string): string {
   return `/note?path=${encodeURIComponent(path)}`;
 }
+
+/** Цвета фаз 12-недельного цикла: планирование, действие, развитие, оптимизация. */
+export const PHASE_COLORS = ['var(--blue)', 'var(--green)', 'var(--amber)', 'var(--violet)'];

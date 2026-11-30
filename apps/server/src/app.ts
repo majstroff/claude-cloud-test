@@ -7,6 +7,7 @@ import fastifyStatic from '@fastify/static';
 import {
   Assistant,
   Crm,
+  CycleBoard,
   Journal,
   Life,
   Spheres,
@@ -27,6 +28,7 @@ import { registerCrmRoutes } from './crm-routes.ts';
 import { registerSpheresRoutes } from './spheres-routes.ts';
 import { registerPersonalRoutes } from './personal-routes.ts';
 import { registerJournalRoutes } from './journal-routes.ts';
+import { registerCycleRoutes } from './cycle-routes.ts';
 import { KNOWN_INTEGRATIONS, registerIntegrations, type IntegrationStatus } from './integrations.ts';
 
 export interface AppOptions {
@@ -538,6 +540,7 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance & { va
   registerSpheresRoutes(app, spheres);
   registerPersonalRoutes(app, spheres, crm);
   registerJournalRoutes(app, journal, assistant);
+  registerCycleRoutes(app, new CycleBoard(life));
 
   app.all('/api/*', async (req, reply) => reply.code(404).send({ error: `Нет такого метода API: ${req.method} ${req.url.split('?')[0]}` }));
 

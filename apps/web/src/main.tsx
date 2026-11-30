@@ -8,6 +8,7 @@ import { Empty, ToastProvider } from './components/ui.tsx';
 import { HomePage } from './pages/Home.tsx';
 import { TodayPage } from './pages/Today.tsx';
 import { ProjectPage, ProjectsPage } from './pages/Projects.tsx';
+import { CyclePage } from './pages/Cycle.tsx';
 import { StrategyPage } from './pages/Strategy.tsx';
 import { IdeasPage } from './pages/Ideas.tsx';
 import { BacklogPage } from './pages/Backlog.tsx';
@@ -52,6 +53,7 @@ createRoot(document.getElementById('root')!).render(
               <Route index element={<HomePage />} />
               <Route path="today" element={<TodayPage />} />
               <Route path="strategy" element={<StrategyPage />} />
+              <Route path="cycle" element={<CyclePage />} />
               <Route path="projects" element={<ProjectsPage />} />
               <Route path="projects/view" element={<ProjectPage />} />
               <Route path="backlog" element={<BacklogPage />} />

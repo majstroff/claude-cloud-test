@@ -371,7 +371,19 @@ export class Life {
         const linkedGoals = goals.filter(
           (g) => g.cycle === c.path || c.links.some((l) => l.key === 'goals' && l.resolved === g.path),
         );
-        const phases = parsePhases(c.frontmatter.phases, start, weeks);
+        const phases = parsePhases(c.frontmatter.phases, start, weeks).map((ph) => {
+          const tasks = c.tasks.filter((t) => t.section !== null && normPhase(t.section) === normPhase(`Фаза: ${ph.name}`));
+          const week = elapsed < 0 ? 0 : Math.floor(elapsed / 7) + 1;
+          return {
+            ...ph,
+            from: addDays(start, (ph.fromWeek - 1) * 7),
+            to: addDays(start, ph.toWeek * 7 - 1),
+            done: tasks.filter((t) => t.status === 'done').length,
+            total: tasks.filter((t) => t.status !== 'cancelled').length,
+            current: week >= ph.fromWeek && week <= ph.toWeek,
+          };
+        });
+        const hyp = getSectionText(c.body, 'Гипотезы') ?? '';
         return [
           {
             path: c.path,
@@ -385,6 +397,8 @@ export class Life {
             goals: linkedGoals.map((g) => ({ path: g.path, title: g.title, progress: g.progress })),
             phases,
             focus: str(c.frontmatter.focus),
+            mainGoal: str(c.frontmatter.main_goal) ?? str(c.frontmatter.focus),
+            hypothesesOpen: hyp.split('\n').filter((l) => /^\s*[-*]\s+⏳/.test(l)).length,
           },
         ];
       })
@@ -680,6 +694,13 @@ export interface CyclePhase {
   name: string;
   fromWeek: number;
   toWeek: number;
+  /** Даты фазы (по неделям цикла). */
+  from?: string;
+  to?: string;
+  /** Задачи фазы — чекбоксы в секции «Фаза: <название>» заметки цикла. */
+  done?: number;
+  total?: number;
+  current?: boolean;
 }
 
 export interface CycleDTO {
@@ -694,6 +715,10 @@ export interface CycleDTO {
   goals: Array<{ path: string; title: string; progress: number }>;
   phases: CyclePhase[];
   focus: string | null;
+  /** Главная цель цикла: свойство main_goal (иначе focus). */
+  mainGoal: string | null;
+  /** Гипотезы в проверке (строки «- ⏳ …» в секции «Гипотезы»). */
+  hypothesesOpen: number;
 }
 
 export interface IdeaDTO {
@@ -757,6 +782,10 @@ function firstLine(text: string): string {
 
 function rest(text: string): string {
   return text.split('\n').slice(1).join('\n').trim();
+}
+
+function normPhase(s: string): string {
+  return s.toLowerCase().replace(/[«»"]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 function parsePhases(v: unknown, _start: string, weeks: number): CyclePhase[] {

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, BellRing, CalendarClock, CheckCircle2, Dumbbell, FolderKanban, Repeat, Target, Wallet, NotebookPen } from 'lucide-react';
+import { ArrowRight, BellRing, CalendarClock, Dumbbell, FolderKanban, Repeat, Target, Wallet, NotebookPen } from 'lucide-react';
 import { entityHref } from '../entities.ts';
 import { api, type Dashboard, type CycleDTO } from '../api.ts';
-import { AddTaskInline, TaskList } from '../components/TaskList.tsx';
 import { MonthCalendar } from '../components/Calendar.tsx';
 import { TodoistPanel } from '../components/Todoist.tsx';
+import { FocusDeck } from '../components/FocusDeck.tsx';
 import { ObligationList, RoutineList } from '../components/Spheres.tsx';
 import { WorkoutLine } from './Health.tsx';
 import { NextTripCard, OccasionLine, TouchButton, dueLabel } from '../components/Personal.tsx';
@@ -21,6 +21,7 @@ export function HomePage() {
   const d = q.data;
   return (
     <div className="stack">
+      <FocusDeck d={d} />
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
         <Stat to="/today" value={d.todayTasks.length} label="задач на сегодня" />
         <Stat to="/today" value={d.overdue.length} label="просрочено" tone={d.overdue.length ? 'var(--red)' : undefined} />
@@ -31,34 +32,6 @@ export function HomePage() {
 
       <div className="grid cols-3">
         <div className="stack">
-          <section className="card">
-            <div className="card-head">
-              <h2 className="card-title">
-                <CheckCircle2 size={16} /> Сегодня
-              </h2>
-              <Link to="/today" className="btn small ghost">
-                План дня <ArrowRight size={14} />
-              </Link>
-            </div>
-            {d.overdue.length > 0 && (
-              <>
-                <div className="small" style={{ color: 'var(--red)', fontWeight: 600, margin: '4px 8px' }}>
-                  Просрочено · {d.overdue.length}
-                </div>
-                <TaskList tasks={d.overdue} today={d.today} />
-                <div style={{ height: 10 }} />
-              </>
-            )}
-            {d.todayTasks.length === 0 && d.overdue.length === 0 ? (
-              <Empty title="На сегодня задач нет">
-                Добавьте задачу ниже или возьмите что-то из <Link to="/backlog">бэклога</Link>.
-              </Empty>
-            ) : (
-              <TaskList tasks={d.todayTasks} today={d.today} />
-            )}
-            <AddTaskInline due={d.today} placeholder="Задача на сегодня…" />
-          </section>
-
           <TodoistPanel today={d.today} />
 
           <LifeCard d={d} />
@@ -129,7 +102,7 @@ export function HomePage() {
         </div>
 
         <div className="stack">
-          <CycleHero cycle={d.cycle} />
+          {!d.cycle && <CycleHero cycle={d.cycle} />}
           <RemindersCard d={d} />
           <NextTripCard t={d.spheres.nextTrip} today={d.today} />
           <section className="card">
@@ -332,7 +305,7 @@ export function CycleHero({ cycle }: { cycle: CycleDTO | null }) {
     );
   }
   return (
-    <Link to="/strategy" className="hero-cycle" style={{ display: 'block' }}>
+    <Link to={`/cycle?path=${encodeURIComponent(cycle.path)}`} className="hero-cycle" style={{ display: 'block' }} title="Открыть цикл: фазы, задачи, гипотезы, отчёт">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="small" style={{ opacity: 0.7 }}>{cycle.title}</span>
         <span className="chip dark" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}>

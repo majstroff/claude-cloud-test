@@ -1,4 +1,7 @@
 import type {
+  CycleDetail,
+  CyclePhaseDetail,
+  HypothesisStatus,
   CalendarDay,
   CycleDTO,
   GoalDTO,
@@ -34,6 +37,7 @@ export type { JournalEntrySummary, PeriodStats, Insight, ReviewDTO, ReviewPeriod
 
 export type { VacancyDTO, ContactDTO, CompanyDTO, DocumentDTO, MaterialDTO, HistoryEntry, Ref };
 
+export type { CycleDetail, CyclePhaseDetail, HypothesisStatus };
 export type { CalendarDay, CalendarItem, CycleDTO, GoalDTO, IdeaDTO, NoteSummary, Priority, ProjectDTO, TaskDTO, FolderConfig };
 
 export class ApiError extends Error {
