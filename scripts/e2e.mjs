@@ -308,9 +308,35 @@ try {
     const card = page.locator('section', { hasText: 'Напоминания' });
     await card.getByText('Продлить: РВП').waitFor();
     await card.getByText('Собеседование: Product Manager — Acme').waitFor();
+    await page.getByRole('button', { name: 'Работа и люди' }).click();
+    const flyout = page.getByRole('group', { name: 'Работа и люди' }).last();
     for (const name of ['Работа', 'Контакты', 'Документы']) {
-      await page.getByRole('link', { name, exact: true }).first().waitFor({ state: 'attached' });
+      await flyout.getByRole('link', { name, exact: true }).waitFor();
     }
+    await page.keyboard.press('Escape');
+  });
+
+  await step('Боковая панель: группы выплывают, раздел можно закрепить и открепить', async () => {
+    await page.goto(base);
+    const rail = page.getByRole('navigation', { name: 'Разделы' });
+    const railLinks = await rail.getByRole('link').count();
+    if (railLinks > 10) throw new Error(`На панели слишком много ссылок: ${railLinks}`);
+    if (await rail.getByRole('link', { name: 'Финансы', exact: true }).count()) throw new Error('Финансы должны быть в группе, а не на панели');
+    await rail.getByRole('button', { name: 'Сферы жизни' }).click();
+    const flyout = page.locator('#nav-flyout');
+    await flyout.getByRole('link', { name: 'Путешествия', exact: true }).waitFor();
+    await flyout.getByRole('button', { name: 'Закрепить «Финансы» на панели' }).click();
+    await rail.getByRole('link', { name: 'Финансы', exact: true }).waitFor();
+    await flyout.getByRole('link', { name: 'Путешествия', exact: true }).click();
+    await page.getByRole('heading', { name: 'Путешествия' }).waitFor();
+    if (await flyout.count()) throw new Error('Меню группы не закрылось после перехода');
+    await page.reload();
+    await rail.getByRole('link', { name: 'Финансы', exact: true }).waitFor();
+    await rail.getByRole('button', { name: 'Сферы жизни' }).click();
+    await flyout.getByRole('button', { name: 'Открепить «Финансы» с панели' }).click();
+    await rail.getByRole('link', { name: 'Финансы', exact: true }).waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await flyout.waitFor({ state: 'detached' });
   });
 
   await step('Изменение файла в Obsidian появляется без перезагрузки', async () => {
