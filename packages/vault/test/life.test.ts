@@ -72,6 +72,25 @@ describe('Life: задачи', () => {
     ).rejects.toMatchObject({ code: 'conflict' });
   });
 
+  it('меняет текст задачи, сохраняя срок и приоритет; удаляет и возвращает задачу', async () => {
+    const { life, dir } = await openSample();
+    const t = await life.createTask({ text: 'Купить молоко', due: 'завтра', priority: 'medium' });
+    const renamed = await life.updateTask({ path: t.path, line: t.line, raw: t.raw, action: 'rename', text: '  Купить  кефир ' });
+    expect(renamed).toMatchObject({ title: 'Купить кефир', due: '2026-11-25', priority: 'medium' });
+    expect(await fs.readFile(path.join(dir, t.path), 'utf8')).toContain('- [ ] Купить кефир 🔼 📅 2026-11-25');
+    await expect(life.updateTask({ path: t.path, line: renamed.line, raw: renamed.raw, action: 'rename', text: ' ' })).rejects.toThrow(/пустым/);
+
+    const before = await fs.readFile(path.join(dir, t.path), 'utf8');
+    const deleted = await life.deleteTask({ path: renamed.path, line: renamed.line, raw: renamed.raw });
+    const after = await fs.readFile(path.join(dir, t.path), 'utf8');
+    expect(after).not.toContain('Купить кефир');
+    expect(after.split('\n').length).toBe(before.split('\n').length - 1);
+    const restored = await life.restoreTask(deleted);
+    expect(restored.title).toBe('Купить кефир');
+    expect(await fs.readFile(path.join(dir, t.path), 'utf8')).toBe(before);
+    await expect(life.deleteTask({ path: t.path, line: 0, raw: '- [ ] нет такой' })).rejects.toMatchObject({ code: 'conflict' });
+  });
+
   it('быстрый ввод понимает дату и приоритет в конце строки', async () => {
     const { life } = await openSample();
     const r = await life.quickAdd({ kind: 'task', text: 'Отправить отчёт завтра !1' });
@@ -87,9 +106,10 @@ describe('Life: проекты, цели, циклы, идеи', () => {
   it('считает прогресс и следующий шаг проекта', async () => {
     const { life } = await openSample();
     const p = life.projects().find((x) => x.title === 'Поиск работы')!;
-    expect(p.tasksTotal).toBe(9);
+    // 9 задач в заметке проекта + по одной в вакансиях Acme и Gamma и действие из книги «Inspired» (свойство project).
+    expect(p.tasksTotal).toBe(12);
     expect(p.tasksDone).toBe(2);
-    expect(p.progress).toBe(22);
+    expect(p.progress).toBe(17);
     expect(p.tasksOverdue).toBe(1);
     expect(p.nextStep).toBe('Ответить рекрутеру Анне');
     expect(p.goal?.title).toBe('Найти работу продакт-менеджером');
