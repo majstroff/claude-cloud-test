@@ -58,14 +58,14 @@ interface Toast {
   text: ReactNode;
   kind: 'info' | 'error';
 }
-const ToastCtx = createContext<(text: ReactNode, kind?: 'info' | 'error') => void>(() => {});
+const ToastCtx = createContext<(text: ReactNode, kind?: 'info' | 'error', ms?: number) => void>(() => {});
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((text: ReactNode, kind: 'info' | 'error' = 'info') => {
+  const push = useCallback((text: ReactNode, kind: 'info' | 'error' = 'info', ms?: number) => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 7000 : 3500);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ms ?? (kind === 'error' ? 7000 : 3500));
   }, []);
   return (
     <ToastCtx.Provider value={push}>
@@ -190,6 +190,12 @@ export const TYPE_LABEL: Record<string, string> = {
   routine: 'Регулярное',
   shopping: 'Покупки',
   chores: 'Бытовые дела',
+  instruction: 'Инструкция',
+  research: 'Исследование',
+  bookmark: 'Ссылка',
+  trip: 'Поездка',
+  booking: 'Бронь',
+  important_date: 'Важная дата',
 };
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -222,3 +228,6 @@ export function StatusChip({ status }: { status: string }) {
 export function noteHref(path: string): string {
   return `/note?path=${encodeURIComponent(path)}`;
 }
+
+/** Цвета фаз 12-недельного цикла: планирование, действие, развитие, оптимизация. */
+export const PHASE_COLORS = ['var(--blue)', 'var(--green)', 'var(--amber)', 'var(--violet)'];

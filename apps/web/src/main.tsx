@@ -8,6 +8,7 @@ import { Empty, ToastProvider } from './components/ui.tsx';
 import { HomePage } from './pages/Home.tsx';
 import { TodayPage } from './pages/Today.tsx';
 import { ProjectPage, ProjectsPage } from './pages/Projects.tsx';
+import { CyclePage } from './pages/Cycle.tsx';
 import { StrategyPage } from './pages/Strategy.tsx';
 import { IdeasPage } from './pages/Ideas.tsx';
 import { BacklogPage } from './pages/Backlog.tsx';
@@ -22,7 +23,15 @@ import { LearningPage } from './pages/Learning.tsx';
 import { PracticesPage } from './pages/Practices.tsx';
 import { HouseholdPage } from './pages/Household.tsx';
 import { ItemPage } from './pages/Item.tsx';
+import { KnowledgeItemPage, KnowledgePage } from './pages/Knowledge.tsx';
+import { TravelPage, TripPage } from './pages/Travel.tsx';
+import { RelationshipsPage } from './pages/Relationships.tsx';
+import { JournalPage } from './pages/Journal.tsx';
+import { AssistantPage } from './pages/Assistant.tsx';
+import { installShellLinks } from './shell.ts';
 import './styles.css';
+
+installShellLinks();
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -44,6 +53,7 @@ createRoot(document.getElementById('root')!).render(
               <Route index element={<HomePage />} />
               <Route path="today" element={<TodayPage />} />
               <Route path="strategy" element={<StrategyPage />} />
+              <Route path="cycle" element={<CyclePage />} />
               <Route path="projects" element={<ProjectsPage />} />
               <Route path="projects/view" element={<ProjectPage />} />
               <Route path="backlog" element={<BacklogPage />} />
@@ -60,6 +70,13 @@ createRoot(document.getElementById('root')!).render(
               <Route path="learning" element={<LearningPage />} />
               <Route path="practices" element={<PracticesPage />} />
               <Route path="home" element={<HouseholdPage />} />
+              <Route path="knowledge" element={<KnowledgePage />} />
+              <Route path="knowledge/view" element={<KnowledgeItemPage />} />
+              <Route path="travel" element={<TravelPage />} />
+              <Route path="travel/view" element={<TripPage />} />
+              <Route path="relationships" element={<RelationshipsPage />} />
+              <Route path="journal" element={<JournalPage />} />
+              <Route path="assistant" element={<AssistantPage />} />
               <Route path="item" element={<ItemPage />} />
               <Route path="note" element={<NotePage />} />
               <Route path="favorites" element={<FavoritesPage />} />

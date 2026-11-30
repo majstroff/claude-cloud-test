@@ -108,12 +108,22 @@ export async function registerTodoist(app: FastifyInstance, opts: TodoistIntegra
       return reply.code(409).send({ error: 'Эта задача уже отправлена в Todoist', code: 'already_sent', todoistId: task.todoistId });
     }
     const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-    const dueString = str(b.due_string) ?? (task.recurrence ?? undefined);
+    // Срок из выезжающего бэклога: дата (ГГГГ-ММ-ДД) или дата со временем (RFC3339). Иначе — текстом или правило повтора.
+    const dueDate = str(b.due_date);
+    const dueDatetime = str(b.due_datetime);
+    if (dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
+      return send(reply, errorResponse(new TodoistError('validation', 'Дата должна быть в формате ГГГГ-ММ-ДД')));
+    }
+    if (dueDatetime && Number.isNaN(Date.parse(dueDatetime))) {
+      return send(reply, errorResponse(new TodoistError('validation', 'Неверные дата и время')));
+    }
+    const exact = dueDatetime ? { due_datetime: new Date(dueDatetime).toISOString().replace(/\.\d{3}Z$/, 'Z') } : dueDate ? { due_date: dueDate } : null;
+    const dueString = exact ? undefined : str(b.due_string) ?? (task.recurrence ?? undefined);
     let created: FrameTask;
     try {
       created = await svc.sendBacklogItem(
         { title: task.title, labels: task.tags.length ? task.tags : undefined, priority: PRIORITY_TO_TODOIST[task.priority], obsidianPath: rel },
-        { projectId: str(b.projectId), due_string: dueString, due_lang: dueString ? str(b.due_lang) ?? 'ru' : undefined },
+        { projectId: str(b.projectId), ...(exact ?? {}), due_string: dueString, due_lang: dueString ? str(b.due_lang) ?? 'ru' : undefined },
       );
     } catch (e) {
       return send(reply, errorResponse(e));
