@@ -32,6 +32,7 @@ import {
 import { api, type Dashboard, type Priority, type SearchResult, type NoteSummary } from '../api.ts';
 import { TYPE_LABEL, noteHref, useTheme, useToast, fmtDate } from './ui.tsx';
 import { entityHref } from '../entities.ts';
+import { BacklogDrawer } from './BacklogDrawer.tsx';
 
 type NavItem = { to: string; label: string; icon: typeof Home; end?: boolean; badge?: 'backlog' | 'ideas' | 'followups' | 'documents' | 'payments' | 'occasions' };
 
@@ -82,6 +83,7 @@ const TITLES: Record<string, string> = {
   '/': 'Главная',
   '/today': 'Сегодня',
   '/strategy': 'Стратегия',
+  '/cycle': '12-недельный цикл',
   '/projects': 'Проекты',
   '/projects/view': 'Проект',
   '/backlog': 'Бэклог',
@@ -114,10 +116,14 @@ const TITLES: Record<string, string> = {
 export function Layout() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [backlogOpen, setBacklogOpen] = useState(false);
   const [theme, setTheme] = useTheme();
   const loc = useLocation();
   const [tip, setTip] = useState<{ label: string; group?: string; y: number } | null>(null);
-  useEffect(() => setTip(null), [loc.pathname]);
+  useEffect(() => {
+    setTip(null);
+    setBacklogOpen(false);
+  }, [loc.pathname]);
   // Если все разделы не помещаются по высоте, рейка прокручивается, а край плавно гаснет.
   const railRef = useRef<HTMLElement>(null);
   const [railFade, setRailFade] = useState('');
@@ -180,7 +186,22 @@ export function Layout() {
           <div key={g.title} role="group" aria-label={g.title} style={{ display: 'contents' }}>
             {gi > 0 && <div className="sep" />}
             {g.items.map((n) => (
-              <NavLink key={n.to} to={n.to} end={n.end} aria-label={n.label} {...tipProps(n.label, g.title)}>
+              <NavLink
+                key={n.to}
+                to={n.to}
+                end={n.end}
+                aria-label={n.label}
+                className={({ isActive }) => (isActive || (n.to === '/backlog' && backlogOpen) || (n.to === '/strategy' && loc.pathname === '/cycle') ? 'active' : '')}
+                onClick={(e) => {
+                  // Бэклог открывается выезжающей панелью поверх текущего раздела, как в референсе.
+                  // Обычная страница бэклога остаётся по ссылке внутри панели и по Cmd/средней кнопке.
+                  if (n.to === '/backlog' && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && loc.pathname !== '/backlog') {
+                    e.preventDefault();
+                    setBacklogOpen((v) => !v);
+                  }
+                }}
+                {...tipProps(n.label, g.title)}
+              >
                 <n.icon size={22} />
                 {n.badge && badges[n.badge] > 0 && <span className="badge">{badges[n.badge]}</span>}
               </NavLink>
@@ -243,6 +264,7 @@ export function Layout() {
 
       {searchOpen && <SearchPalette onClose={() => setSearchOpen(false)} />}
       {quickOpen && <QuickAdd onClose={() => setQuickOpen(false)} />}
+      {backlogOpen && <BacklogDrawer onClose={() => setBacklogOpen(false)} />}
     </div>
   );
 }

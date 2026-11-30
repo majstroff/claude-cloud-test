@@ -632,6 +632,93 @@ try {
     await page.evaluate(() => sessionStorage.removeItem('frame-shell'));
   });
 
+  const post = (url, body, method = 'POST') =>
+    fetch(`${base}${url}`, { method, headers: { 'Content-Type': 'application/json', 'X-Frame-OS': '1' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const CYCLE = 'Areas/Cycles/Цикл 2026 Q4.md';
+
+  await step('Главная: листаемые карточки «Сегодня» и «Цикл», задача в текущую фазу', async () => {
+    await page.goto(base);
+    await expectText('Сегодня в фокусе');
+    await page.getByRole('tab', { name: 'Цикл', exact: true }).click();
+    await expectText('Главная цель');
+    await page.getByLabel('Новая задача текущей фазы').fill('E2E шаг фазы');
+    await page.getByLabel('Новая задача текущей фазы').press('Enter');
+    await page.locator('.deck-card li.task', { hasText: 'E2E шаг фазы' }).waitFor();
+    if (!/## Фаза: [^\n]+\n(?:- .*\n)*- \[ \] E2E шаг фазы/.test(await readVault(CYCLE))) throw new Error('Задача не записана в секцию фазы');
+    await page.getByRole('button', { name: 'Показать: Сегодня' }).click();
+    await expectText('Сегодня в фокусе');
+    await shot('home-deck');
+  });
+
+  await step('Цикл: гипотеза, статус, дневник цикла, рефлексия и отчёт', async () => {
+    await page.goto(`${base}/cycle`);
+    await expectText('Главная цель');
+    await page.getByRole('tab', { name: /Гипотезы/ }).click();
+    await page.getByLabel('Новая гипотеза').fill('E2E гипотеза');
+    await page.getByRole('button', { name: 'Добавить гипотезу' }).click();
+    const row = page.locator('li.hyp', { hasText: 'E2E гипотеза' });
+    await row.waitFor();
+    await row.getByRole('button', { name: 'Подтвердилась', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('li.hyp:last-child button[aria-pressed="true"]')?.textContent === 'Подтвердилась');
+    await page.getByRole('tab', { name: /Дневник/ }).click();
+    await page.getByLabel('Запись в дневник цикла').fill('E2E запись цикла');
+    await page.getByRole('button', { name: 'Записать' }).click();
+    await expectText('E2E запись цикла');
+    await page.getByRole('tab', { name: 'Рефлексия' }).click();
+    await page.getByLabel('Рефлексия цикла').fill('E2E рефлексия');
+    await page.getByRole('button', { name: 'Сохранить' }).click();
+    await expectText('Сохранено в заметку цикла');
+    await page.getByRole('tab', { name: 'Отчёт' }).click();
+    await expectText('Выводы');
+    const raw = await readVault(CYCLE);
+    for (const s of ['- ✅ E2E гипотеза', '· E2E запись цикла', '## Рефлексия\nE2E рефлексия']) if (!raw.includes(s)) throw new Error(`Нет в заметке: ${s}`);
+    await shot('cycle');
+  });
+
+  await step('Календарь: задача перетаскивается на другой день, клавиши переключают вид', async () => {
+    const today = await todayDate();
+    await post('/api/tasks', { text: 'E2E перетащить', due: today });
+    const dow = (new Date(`${today}T12:00:00`).getDay() + 6) % 7;
+    const target = new Date(`${today}T12:00:00`);
+    target.setDate(target.getDate() + (dow < 6 ? 1 : -1));
+    const iso = `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
+    await page.goto(`${base}/today?view=week&date=${today}`);
+    const item = page.locator('.week .item', { hasText: 'E2E перетащить' });
+    await item.waitFor();
+    await item.dragTo(page.locator('.week .col').nth(dow < 6 ? dow + 1 : dow - 1));
+    await expectText('перенесена на');
+    const raw = await readVault(`Daily/${today}.md`);
+    if (!raw.includes(`- [ ] E2E перетащить 📅 ${iso}`)) throw new Error('Срок не изменился в файле');
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('m');
+    await page.getByRole('tab', { name: 'Месяц', selected: true }).waitFor();
+    await page.keyboard.press('w');
+    await page.getByRole('tab', { name: 'Неделя', selected: true }).waitFor();
+    await expectText('Тренировки и регулярное');
+  });
+
+  await step('Бэклог выезжает панелью поверх раздела и назначает срок', async () => {
+    await page.goto(`${base}/finance`);
+    await page.getByRole('link', { name: 'Бэклог', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: 'Бэклог' });
+    await drawer.waitFor();
+    if (!page.url().endsWith('/finance')) throw new Error('Панель увела со страницы');
+    await drawer.getByLabel('Новая задача в бэклог').fill('E2E из панели');
+    await drawer.getByLabel('Новая задача в бэклог').press('Enter');
+    const row = drawer.locator('.drawer-task', { hasText: 'E2E из панели' });
+    await row.waitFor();
+    await row.getByRole('button', { name: 'Назначить срок: E2E из панели' }).click();
+    await row.getByRole('button', { name: 'Пн' }).click();
+    await row.getByRole('button', { name: 'Назначить срок', exact: true }).click();
+    await drawer.getByText('«E2E из панели» →').waitFor();
+    await row.waitFor({ state: 'detached' });
+    const today = await todayDate();
+    if (!/- \[ \] E2E из панели 📅 \d{4}-\d{2}-\d{2}/.test(await readVault(`Daily/${today}.md`))) throw new Error('Срок не записан');
+    await shot('backlog-drawer');
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+  });
+
   await step('Тёмная тема и мобильная ширина', async () => {
     await page.goto(base);
     await page.getByRole('button', { name: 'Сменить тему' }).click();

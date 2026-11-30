@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, FileText, Moon, Sunrise } from 'lucide-react';
 import { api, type DayData, type Health } from '../api.ts';
 import { AddTaskInline, TaskList } from '../components/TaskList.tsx';
-import { MonthCalendar, useCalendar } from '../components/Calendar.tsx';
+import { CalendarLegend, MonthCalendar, calCategory, dragTaskProps, dropProps, useCalendar, type DraggedTask } from '../components/Calendar.tsx';
 import { TodoistPanel } from '../components/Todoist.tsx';
 import { MoonBadge, ObligationList, RoutineList } from '../components/Spheres.tsx';
 import { WorkoutLine } from './Health.tsx';
@@ -22,6 +22,38 @@ export function TodayPage() {
   const date = params.get('date') ?? today;
   const view = (params.get('view') as View) ?? 'day';
   const [anchor, setAnchor] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const toast = useToast();
+  const move = useMutation({
+    mutationFn: ({ task, to }: { task: DraggedTask; to: string }) => api.patch('/api/tasks', { path: task.path, line: task.line, raw: task.raw, action: 'setDue', due: to }),
+    onSuccess: (_r, { task, to }) => toast(`«${task.title}» перенесена на ${fmtDate(to)}`),
+    onError: (e: Error) => toast(e.message, 'error'),
+    onSettled: () => qc.invalidateQueries(),
+  });
+  const onDropTask = (task: DraggedTask, to: string) => move.mutate({ task, to });
+
+  // Клавиши как в референсе: ← → листать, T — сегодня, D/W/M — день, неделя, месяц.
+  useEffect(() => {
+    if (!today || !date) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[aria-modal="true"]')) return;
+      const st = view === 'day' ? 1 : view === 'week' ? 7 : 30;
+      const go = (next: { date?: string; view?: View }) => {
+        e.preventDefault();
+        set(next);
+      };
+      if (e.key === 'ArrowLeft') go({ date: addDaysIso(date, -st) });
+      else if (e.key === 'ArrowRight') go({ date: addDaysIso(date, st) });
+      else if (e.code === 'KeyT') go({ date: today });
+      else if (e.code === 'KeyD') go({ view: 'day' });
+      else if (e.code === 'KeyW') go({ view: 'week' });
+      else if (e.code === 'KeyM') go({ view: 'month' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   const set = (next: { date?: string; view?: View }) => {
     const p = new URLSearchParams(params);
@@ -57,39 +89,66 @@ export function TodayPage() {
         <input type="date" className="input" style={{ width: 160, height: 30, padding: '0 8px' }} value={date} onChange={(e) => e.target.value && set({ date: e.target.value })} aria-label="Выбрать дату" />
       </div>
 
-      {view === 'week' && <WeekView date={date} today={today} onSelect={(d) => set({ date: d, view: 'day' })} />}
+      {view === 'week' && <WeekView date={date} today={today} onSelect={(d) => set({ date: d, view: 'day' })} onDropTask={onDropTask} />}
       {view === 'month' && (
         <section className="card">
-          <MonthCalendar anchor={anchor ?? date} today={today} selected={date} onAnchor={setAnchor} onSelect={(d) => set({ date: d, view: 'day' })} />
+          <MonthCalendar anchor={anchor ?? date} today={today} selected={date} onAnchor={setAnchor} onSelect={(d) => set({ date: d, view: 'day' })} onDropTask={onDropTask} />
         </section>
+      )}
+      {view !== 'day' && (
+        <div className="small muted cal-hint">
+          {view === 'week' ? 'Перетащите задачу на другой день · ' : 'Задачу из недели можно перетащить на день месяца · '}← → листать · T сегодня · D / W / M вид
+        </div>
       )}
       <DayView date={date} today={today} />
     </div>
   );
 }
 
-function WeekView({ date, today, onSelect }: { date: string; today: string; onSelect: (d: string) => void }) {
+function WeekView({ date, today, onSelect, onDropTask }: { date: string; today: string; onSelect: (d: string) => void; onDropTask: (t: DraggedTask, d: string) => void }) {
   const dow = (parseIso(date).getDay() + 6) % 7;
   const from = addDaysIso(date, -dow);
   const cal = useCalendar(from, addDaysIso(from, 6));
   if (cal.isError) return <ErrorBox error={cal.error} onRetry={() => cal.refetch()} />;
+  const days = cal.data?.days ?? [];
+  const cats = new Set(days.flatMap((d) => d.items.map(calCategory)));
   return (
-    <div className="week">
-      {(cal.data?.days ?? []).map((d, i) => (
-        <button key={d.date} className={`col ${d.date === today ? 'today' : ''} ${d.date === date ? 'sel' : ''}`} onClick={() => onSelect(d.date)}>
-          <div className="h">
-            {WEEKDAYS_SHORT[i]} · {fmtDate(d.date)}
+    <section className="card">
+      <div className="week">
+        {days.map((d, i) => (
+          <div
+            key={d.date}
+            className={`col ${d.date === today ? 'today' : ''} ${d.date === date ? 'sel' : ''}`}
+            {...dropProps(d.date, onDropTask)}
+            aria-label={`${WEEKDAYS_SHORT[i]}, ${fmtDate(d.date)}`}
+          >
+            <button className="h" onClick={() => onSelect(d.date)} title="Открыть день">
+              {WEEKDAYS_SHORT[i]} <b>{parseIso(d.date).getDate()}</b>
+            </button>
+            {d.items.length === 0 && <div className="small muted">—</div>}
+            {[...d.items]
+              .sort((a, b) => (a.kind === 'event' ? (a.time ?? '99') : 'zz').localeCompare(b.kind === 'event' ? (b.time ?? '99') : 'zz'))
+              .map((it, j) => {
+                const cat = calCategory(it);
+                const drag = it.kind === 'task' && !it.done ? dragTaskProps({ path: it.path, line: it.line, raw: it.raw, title: it.title }) : {};
+                return (
+                  <Link
+                    key={j}
+                    to={noteHref(it.path)}
+                    className={`item cat-${cat} ${it.kind === 'task' && it.done ? 'done' : ''} ${'draggable' in drag ? 'grab' : ''}`}
+                    title={it.title}
+                    {...drag}
+                  >
+                    {it.kind === 'event' && it.time ? <span className="t">{it.time}</span> : null}
+                    {it.title}
+                  </Link>
+                );
+              })}
           </div>
-          {d.items.length === 0 && <div className="small muted">—</div>}
-          {d.items.map((it, j) => (
-            <div key={j} className={`item ${it.kind} ${it.kind === 'task' && it.done ? 'done' : ''}`} title={it.title}>
-              {it.kind === 'event' && it.time ? `${it.time} ` : ''}
-              {it.title}
-            </div>
-          ))}
-        </button>
-      ))}
-    </div>
+        ))}
+      </div>
+      <CalendarLegend only={cats.size ? cats : undefined} />
+    </section>
   );
 }
 
