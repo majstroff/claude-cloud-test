@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -17,6 +17,9 @@ import {
   FolderKanban,
   Home,
   Inbox,
+  LayoutGrid,
+  Pin,
+  PinOff,
   Lightbulb,
   Moon,
   Plus,
@@ -36,28 +39,33 @@ import { BacklogDrawer } from './BacklogDrawer.tsx';
 
 type NavItem = { to: string; label: string; icon: typeof Home; end?: boolean; badge?: 'backlog' | 'ideas' | 'followups' | 'documents' | 'payments' | 'occasions' };
 
-/** Разделы, сгруппированные по смыслу; между группами — разделители. */
-const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
+/** Основные разделы — всегда на панели. */
+const MAIN_NAV: NavItem[] = [
+  { to: '/', label: 'Главная', icon: Home, end: true },
+  { to: '/today', label: 'Сегодня', icon: CalendarDays },
+  { to: '/strategy', label: 'Стратегия', icon: Target },
+  { to: '/projects', label: 'Проекты', icon: FolderKanban },
+  { to: '/backlog', label: 'Бэклог', icon: Inbox, badge: 'backlog' },
+  { to: '/ideas', label: 'Идеи', icon: Lightbulb, badge: 'ideas' },
+];
+
+type NavGroup = { id: string; title: string; icon: typeof Home; items: NavItem[] };
+
+/** Остальные разделы — в группах, которые выплывают рядом с панелью. Нужные можно закрепить. */
+const NAV_GROUPS: NavGroup[] = [
   {
-    title: 'Главное',
-    items: [
-      { to: '/', label: 'Главная', icon: Home, end: true },
-      { to: '/today', label: 'Сегодня', icon: CalendarDays },
-      { to: '/strategy', label: 'Стратегия', icon: Target },
-      { to: '/projects', label: 'Проекты', icon: FolderKanban },
-      { to: '/backlog', label: 'Бэклог', icon: Inbox, badge: 'backlog' },
-      { to: '/ideas', label: 'Идеи', icon: Lightbulb, badge: 'ideas' },
-    ],
-  },
-  {
+    id: 'journal',
     title: 'Дневник и помощник',
+    icon: NotebookPen,
     items: [
       { to: '/journal', label: 'Дневник и итоги', icon: NotebookPen },
       { to: '/assistant', label: 'Помощник', icon: WandSparkles },
     ],
   },
   {
+    id: 'work',
     title: 'Работа и люди',
+    icon: Briefcase,
     items: [
       { to: '/work', label: 'Работа', icon: Briefcase },
       { to: '/contacts', label: 'Контакты', icon: Users, badge: 'followups' },
@@ -65,7 +73,9 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     ],
   },
   {
+    id: 'life',
     title: 'Сферы жизни',
+    icon: LayoutGrid,
     items: [
       { to: '/finance', label: 'Финансы', icon: Wallet, badge: 'payments' },
       { to: '/health', label: 'Спорт и здоровье', icon: Dumbbell },
@@ -78,6 +88,34 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     ],
   },
 ];
+
+const GROUP_ITEMS = NAV_GROUPS.flatMap((g) => g.items.map((item) => ({ item, group: g })));
+const PINS_KEY = 'lyogkost.nav.pinned';
+
+/** Закреплённые на панели разделы. Хранятся в этом окне программы; если хранилище недоступно, просто не запоминаются. */
+function usePinnedNav(): [string[], (to: string) => void] {
+  const [pins, setPins] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]');
+      return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string' && GROUP_ITEMS.some((g) => g.item.to === x)) : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggle = (to: string) =>
+    setPins((cur) => {
+      const next = cur.includes(to) ? cur.filter((x) => x !== to) : [...cur, to];
+      try {
+        localStorage.setItem(PINS_KEY, JSON.stringify(next));
+      } catch {
+        /* хранилище браузера недоступно — закрепление действует до перезапуска */
+      }
+      return next;
+    });
+  return [pins, toggle];
+}
+
+const inSection = (path: string, to: string) => path === to || path.startsWith(`${to}/`);
 
 const TITLES: Record<string, string> = {
   '/': 'Главная',
@@ -120,10 +158,61 @@ export function Layout() {
   const [theme, setTheme] = useTheme();
   const loc = useLocation();
   const [tip, setTip] = useState<{ label: string; group?: string; y: number } | null>(null);
+  const [pins, togglePin] = usePinnedNav();
+  const [flyout, setFlyout] = useState<{ id: string; top: number; left: number; by: 'hover' | 'click' } | null>(null);
+  const flyoutRef = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClose = () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+  };
+  const closeSoon = () => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => setFlyout((f) => (f?.by === 'hover' ? null : f)), 220);
+  };
   useEffect(() => {
     setTip(null);
     setBacklogOpen(false);
+    setFlyout(null);
   }, [loc.pathname]);
+  useEffect(() => {
+    if (!flyout) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (flyoutRef.current?.contains(t) || (t instanceof Element && t.closest('[data-nav-group]'))) return;
+      setFlyout(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFlyout(null);
+        (document.querySelector(`[data-nav-group="${flyout.id}"]`) as HTMLElement | null)?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [flyout]);
+  // Меню не должно уходить за нижний край окна.
+  useLayoutEffect(() => {
+    const el = flyoutRef.current;
+    if (!el || !flyout || window.innerWidth <= 820) return;
+    const maxTop = window.innerHeight - el.offsetHeight - 12;
+    if (flyout.top > maxTop) el.style.top = `${Math.max(12, maxTop)}px`;
+  }, [flyout]);
+  const openGroup = (id: string, el: HTMLElement, by: 'hover' | 'click') => {
+    cancelClose();
+    const r = el.getBoundingClientRect();
+    setTip(null);
+    setFlyout((cur) => {
+      if (by === 'click' && cur?.id === id && cur.by === 'click') return null;
+      if (by === 'hover' && cur?.id === id) return cur;
+      return { id, top: r.top - 8, left: r.right + 14, by };
+    });
+  };
+  const canHover = typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches;
   // Если все разделы не помещаются по высоте, рейка прокручивается, а край плавно гаснет.
   const railRef = useRef<HTMLElement>(null);
   const [railFade, setRailFade] = useState('');
@@ -177,37 +266,77 @@ export function Layout() {
     payments: dash.data?.spheres?.obligationsOverdue ?? 0,
     occasions: (dash.data?.spheres?.occasions?.filter((o) => o.daysLeft <= 3).length ?? 0) + (dash.data?.spheres?.contactsDue?.filter((p) => p.dueState === 'overdue').length ?? 0),
   };
+  const badgeOf = (n: NavItem) => (n.badge ? badges[n.badge] : 0);
+  const pinnedItems = pins.map((to) => GROUP_ITEMS.find((g) => g.item.to === to)).filter((x): x is (typeof GROUP_ITEMS)[number] => !!x);
+  const renderLink = (n: NavItem, group: string) => (
+    <NavLink
+      key={n.to}
+      to={n.to}
+      end={n.end}
+      aria-label={n.label}
+      className={({ isActive }) => (isActive || (n.to === '/backlog' && backlogOpen) || (n.to === '/strategy' && loc.pathname === '/cycle') ? 'active' : '')}
+      onClick={(e) => {
+        // Бэклог открывается выезжающей панелью поверх текущего раздела, как в референсе.
+        // Обычная страница бэклога остаётся по ссылке внутри панели и по Cmd/средней кнопке.
+        if (n.to === '/backlog' && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && loc.pathname !== '/backlog') {
+          e.preventDefault();
+          setBacklogOpen((v) => !v);
+        }
+      }}
+      {...tipProps(n.label, group)}
+    >
+      <n.icon size={22} />
+      {badgeOf(n) > 0 && <span className="badge">{badgeOf(n)}</span>}
+    </NavLink>
+  );
+  const openFlyoutGroup = flyout ? NAV_GROUPS.find((g) => g.id === flyout.id) : undefined;
   const nextTheme = theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system';
 
   return (
     <div className="shell">
       <nav ref={railRef} className={`rail ${railFade}`} aria-label="Разделы" onScroll={() => { setTip(null); updateRailFade(); }}>
-        {NAV_GROUPS.map((g, gi) => (
-          <div key={g.title} role="group" aria-label={g.title} style={{ display: 'contents' }}>
-            {gi > 0 && <div className="sep" />}
-            {g.items.map((n) => (
-              <NavLink
-                key={n.to}
-                to={n.to}
-                end={n.end}
-                aria-label={n.label}
-                className={({ isActive }) => (isActive || (n.to === '/backlog' && backlogOpen) || (n.to === '/strategy' && loc.pathname === '/cycle') ? 'active' : '')}
-                onClick={(e) => {
-                  // Бэклог открывается выезжающей панелью поверх текущего раздела, как в референсе.
-                  // Обычная страница бэклога остаётся по ссылке внутри панели и по Cmd/средней кнопке.
-                  if (n.to === '/backlog' && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && loc.pathname !== '/backlog') {
-                    e.preventDefault();
-                    setBacklogOpen((v) => !v);
-                  }
-                }}
-                {...tipProps(n.label, g.title)}
-              >
-                <n.icon size={22} />
-                {n.badge && badges[n.badge] > 0 && <span className="badge">{badges[n.badge]}</span>}
-              </NavLink>
-            ))}
+        <div role="group" aria-label="Главное" style={{ display: 'contents' }}>
+          {MAIN_NAV.map((n) => renderLink(n, 'Главное'))}
+        </div>
+        {pinnedItems.length > 0 && (
+          <div role="group" aria-label="Закреплённые" style={{ display: 'contents' }}>
+            <div className="sep" />
+            {pinnedItems.map(({ item, group }) => renderLink(item, `${group.title} · закреплено`))}
           </div>
-        ))}
+        )}
+        <div className="sep" />
+        {NAV_GROUPS.map((g) => {
+          const rest = g.items.filter((n) => !pins.includes(n.to));
+          const count = rest.reduce((sum, n) => sum + badgeOf(n), 0);
+          const here = rest.some((n) => inSection(loc.pathname, n.to));
+          const open = flyout?.id === g.id;
+          return (
+            <button
+              key={g.id}
+              type="button"
+              data-nav-group={g.id}
+              className={`group-btn ${here ? 'here' : ''} ${open ? 'open' : ''}`}
+              aria-label={g.title}
+              aria-expanded={open}
+              aria-haspopup="true"
+              aria-controls={open ? 'nav-flyout' : undefined}
+              onClick={(e) => openGroup(g.id, e.currentTarget, 'click')}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  openGroup(g.id, e.currentTarget, 'click');
+                  setTimeout(() => (document.querySelector('#nav-flyout a') as HTMLElement | null)?.focus(), 0);
+                }
+              }}
+              onMouseEnter={(e) => canHover && openGroup(g.id, e.currentTarget, 'hover')}
+              onMouseLeave={() => canHover && closeSoon()}
+            >
+              <g.icon size={22} />
+              <span className="group-mark" aria-hidden="true" />
+              {count > 0 && <span className="badge">{count}</span>}
+            </button>
+          );
+        })}
         <div className="sep" />
         <NavLink to="/favorites" aria-label="Избранное" {...tipProps('Избранное')}>
           <Star size={22} />
@@ -223,6 +352,45 @@ export function Layout() {
         <div className="rail-tip" style={{ top: tip.y }} role="tooltip">
           {tip.label}
           {tip.group && <small>{tip.group}</small>}
+        </div>
+      )}
+      {flyout && openFlyoutGroup && (
+        <div
+          ref={flyoutRef}
+          id="nav-flyout"
+          className="nav-flyout"
+          role="group"
+          aria-label={openFlyoutGroup.title}
+          style={{ top: flyout.top, left: flyout.left }}
+          onMouseEnter={cancelClose}
+          onMouseLeave={() => canHover && closeSoon()}
+        >
+          <div className="nav-flyout-title">{openFlyoutGroup.title}</div>
+          <ul>
+            {openFlyoutGroup.items.map((n) => {
+              const pinned = pins.includes(n.to);
+              return (
+                <li key={n.to}>
+                  <NavLink to={n.to} end={n.end} aria-label={n.label} onClick={() => setFlyout(null)}>
+                    <n.icon size={18} />
+                    <span className="nf-label">{n.label}</span>
+                    {badgeOf(n) > 0 && <span className="nf-badge">{badgeOf(n)}</span>}
+                  </NavLink>
+                  <button
+                    type="button"
+                    className={`nf-pin ${pinned ? 'on' : ''}`}
+                    aria-label={pinned ? `Открепить «${n.label}» с панели` : `Закрепить «${n.label}» на панели`}
+                    aria-pressed={pinned}
+                    title={pinned ? 'Убрать с панели' : 'Закрепить на панели'}
+                    onClick={() => togglePin(n.to)}
+                  >
+                    {pinned ? <PinOff size={15} /> : <Pin size={15} />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="nav-flyout-hint">Закреплённые разделы видны на панели всегда.</div>
         </div>
       )}
 
